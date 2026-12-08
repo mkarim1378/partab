@@ -1,0 +1,502 @@
+const state = {
+  self: null,
+  peers: [],
+  selectedPeerId: null,
+  queuedFiles: [], // { file: File, relativePath: string }
+  transfers: { incoming: [], outgoing: [], shares: [] },
+};
+
+const el = {
+  myNameInput: document.getElementById('myNameInput'),
+  saveNameBtn: document.getElementById('saveNameBtn'),
+  myAddressBadge: document.getElementById('myAddressBadge'),
+  downloadDirText: document.getElementById('downloadDirText'),
+  peerCountBadge: document.getElementById('peerCountBadge'),
+  peersList: document.getElementById('peersList'),
+  manualPeerForm: document.getElementById('manualPeerForm'),
+  manualIpInput: document.getElementById('manualIpInput'),
+  manualPortInput: document.getElementById('manualPortInput'),
+  selectedPeerLabel: document.getElementById('selectedPeerLabel'),
+  dropzone: document.getElementById('dropzone'),
+  pickFilesBtn: document.getElementById('pickFilesBtn'),
+  pickFolderBtn: document.getElementById('pickFolderBtn'),
+  fileInput: document.getElementById('fileInput'),
+  folderInput: document.getElementById('folderInput'),
+  queueBox: document.getElementById('queueBox'),
+  queueStats: document.getElementById('queueStats'),
+  queueList: document.getElementById('queueList'),
+  clearQueueBtn: document.getElementById('clearQueueBtn'),
+  sendPeerBtn: document.getElementById('sendPeerBtn'),
+  createShareBtn: document.getElementById('createShareBtn'),
+  uploadStatusBanner: document.getElementById('uploadStatusBanner'),
+  incomingList: document.getElementById('incomingList'),
+  outgoingList: document.getElementById('outgoingList'),
+  sharesList: document.getElementById('sharesList'),
+};
+
+function formatBytes(bytes) {
+  if (!bytes) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+  return `${(bytes / 1024 ** i).toFixed(i === 0 ? 0 : 2)} ${units[i]}`;
+}
+
+function formatSpeed(bps) {
+  if (!bps) return '0 MB/s';
+  const mbps = (bps * 8) / 1_000_000;
+  const mbs = bps / (1024 * 1024);
+  return `${mbs.toFixed(1)} MB/s (${mbps.toFixed(0)} Mbps)`;
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function showBanner(msg) {
+  el.uploadStatusBanner.textContent = msg;
+  el.uploadStatusBanner.classList.remove('hidden');
+}
+
+function hideBanner() {
+  el.uploadStatusBanner.classList.add('hidden');
+}
+
+function getSelectedPeer() {
+  return state.peers.find((p) => p.id === state.selectedPeerId) || null;
+}
+
+function renderHeader() {
+  if (!state.self) return;
+  if (document.activeElement !== el.myNameInput) {
+    el.myNameInput.value = state.self.name;
+  }
+  el.myAddressBadge.textContent = `${state.self.ip}:${state.self.port}`;
+  el.downloadDirText.textContent = `ذخیره‌سازی: ${state.transfers.downloadDir || ''}`;
+}
+
+function renderPeers() {
+  el.peerCountBadge.textContent = `${state.peers.length} آنلاین`;
+
+  if (state.selectedPeerId && !state.peers.some((p) => p.id === state.selectedPeerId)) {
+    state.selectedPeerId = null;
+  }
+  if (!state.selectedPeerId && state.peers.length === 1) {
+    state.selectedPeerId = state.peers[0].id;
+  }
+
+  const selected = getSelectedPeer();
+  el.selectedPeerLabel.textContent = selected ? `مقصد: ${selected.name} (${selected.ip})` : 'هم‌تیمی انتخاب نشده';
+  el.selectedPeerLabel.className = selected ? 'badge badge-ok' : 'badge badge-muted';
+  el.sendPeerBtn.disabled = !selected || state.queuedFiles.length === 0;
+
+  if (state.peers.length === 0) {
+    el.peersList.innerHTML = `<div class="empty-state">هنوز هم‌تیمی دیگری با «پرتاب» روی شبکه دیده نشده.<br>کافیه روی سیستم همکارتون هم برنامه رو باز کنید یا لینک شبکه داخلی بسازید.</div>`;
+    return;
+  }
+
+  el.peersList.innerHTML = state.peers
+    .map(
+      (peer) => `
+      <div class="peer-card ${peer.id === state.selectedPeerId ? 'selected' : ''}" data-peer-id="${escapeHtml(peer.id)}">
+        <div>
+          <div class="peer-name">💻 ${escapeHtml(peer.name)}</div>
+          <div class="peer-meta" dir="ltr">${escapeHtml(peer.ip)}:${peer.port} • ${escapeHtml(peer.platform)}</div>
+        </div>
+        <span class="badge ${peer.id === state.selectedPeerId ? 'badge-ok' : ''}">
+          ${peer.id === state.selectedPeerId ? 'انتخاب‌شده' : 'انتخاب'}
+        </span>
+      </div>`
+    )
+    .join('');
+
+  el.peersList.querySelectorAll('.peer-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      state.selectedPeerId = card.dataset.peerId;
+      renderPeers();
+    });
+  });
+}
+
+function renderQueue() {
+  if (state.queuedFiles.length === 0) {
+    el.queueBox.classList.add('hidden');
+    el.sendPeerBtn.disabled = true;
+    return;
+  }
+
+  el.queueBox.classList.remove('hidden');
+  const totalBytes = state.queuedFiles.reduce((acc, item) => acc + item.file.size, 0);
+  el.queueStats.textContent = `${state.queuedFiles.length} فایل (${formatBytes(totalBytes)})`;
+
+  el.queueList.innerHTML = state.queuedFiles
+    .slice(0, 50)
+    .map(
+      (item) => `
+      <li>
+        <span dir="ltr">${escapeHtml(item.relativePath)}</span>
+        <span class="muted" dir="ltr">${formatBytes(item.file.size)}</span>
+      </li>`
+    )
+    .join('');
+
+  if (state.queuedFiles.length > 50) {
+    el.queueList.innerHTML += `<li class="muted">و ${state.queuedFiles.length - 50} فایل دیگر...</li>`;
+  }
+
+  el.sendPeerBtn.disabled = !getSelectedPeer();
+}
+
+function statusBadge(status) {
+  switch (status) {
+    case 'pending':
+    case 'waiting_accept':
+      return '<span class="badge badge-warn">در انتظار تایید</span>';
+    case 'accepted':
+    case 'transferring':
+      return '<span class="badge badge-info">در حال انتقال</span>';
+    case 'completed':
+      return '<span class="badge badge-ok">تکمیل شد</span>';
+    case 'rejected':
+    case 'failed':
+    case 'expired':
+      return `<span class="badge badge-err">${escapeHtml(status)}</span>`;
+    default:
+      return `<span class="badge">${escapeHtml(status)}</span>`;
+  }
+}
+
+function renderTransfers() {
+  const incoming = state.transfers.incoming || [];
+  if (incoming.length === 0) {
+    el.incomingList.innerHTML = '<div class="empty-state">درخواست ورودی ندارید</div>';
+  } else {
+    el.incomingList.innerHTML = incoming
+      .map((offer) => {
+        const pct = offer.totalBytes > 0 ? Math.min(100, Math.round((offer.transferredBytes / offer.totalBytes) * 100)) : 0;
+        const preview = offer.files.slice(0, 3).map((f) => f.relativePath).join('، ');
+        const extra = offer.files.length > 3 ? ` و ${offer.files.length - 3} فایل دیگر` : '';
+        return `
+        <div class="transfer-card">
+          <div class="transfer-top">
+            <strong>از: ${escapeHtml(offer.sender.name)} <span class="muted" dir="ltr">(${escapeHtml(offer.sender.ip)})</span></strong>
+            ${statusBadge(offer.status)}
+          </div>
+          <div class="muted">${offer.files.length} فایل • ${formatBytes(offer.totalBytes)} — ${escapeHtml(preview + extra)}</div>
+          <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+          <div class="transfer-top">
+            <span class="muted" dir="ltr">${pct}% • ${formatSpeed(offer.speedBps)}</span>
+            ${
+              offer.status === 'pending'
+                ? `<div class="card-actions">
+                     <button class="btn btn-accent btn-sm" data-respond="${escapeHtml(offer.id)}" data-accept="1">تایید و دریافت</button>
+                     <button class="btn btn-danger btn-sm" data-respond="${escapeHtml(offer.id)}" data-accept="0">رد</button>
+                   </div>`
+                : ''
+            }
+          </div>
+        </div>`;
+      })
+      .join('');
+
+    el.incomingList.querySelectorAll('[data-respond]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const offerId = btn.dataset.respond;
+        const accepted = btn.dataset.accept === '1';
+        await fetch(`/api/offers/${encodeURIComponent(offerId)}/respond`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ accepted }),
+        });
+      });
+    });
+  }
+
+  const outgoing = state.transfers.outgoing || [];
+  if (outgoing.length === 0) {
+    el.outgoingList.innerHTML = '<div class="empty-state">هنوز ارسالی انجام نشده</div>';
+  } else {
+    el.outgoingList.innerHTML = outgoing
+      .map((tr) => {
+        const pct = tr.totalBytes > 0 ? Math.min(100, Math.round((tr.transferredBytes / tr.totalBytes) * 100)) : 0;
+        return `
+        <div class="transfer-card">
+          <div class="transfer-top">
+            <strong>به: <span dir="ltr">${escapeHtml(tr.peer.ip)}:${tr.peer.port}</span></strong>
+            ${statusBadge(tr.status)}
+          </div>
+          <div class="muted">${tr.files.length} فایل • ${formatBytes(tr.totalBytes)}</div>
+          <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+          <div class="muted" dir="ltr">${pct}% • ${formatSpeed(tr.speedBps)} ${tr.error ? '• ' + escapeHtml(tr.error) : ''}</div>
+        </div>`;
+      })
+      .join('');
+  }
+
+  const shares = state.transfers.shares || [];
+  el.sharesList.innerHTML = shares
+    .map((sh) => {
+      const lanUrl = state.self ? `http://${state.self.ip}:${state.self.port}/d/${sh.token}` : `/d/${sh.token}`;
+      return `
+      <div class="transfer-card">
+        <div class="transfer-top">
+          <strong>🔗 لینک اشتراک (${sh.files.length} فایل)</strong>
+          <div class="card-actions">
+            <button class="btn btn-secondary btn-sm" data-copy="${escapeHtml(lanUrl)}">کپی لینک</button>
+            <button class="btn btn-danger btn-sm" data-del-share="${escapeHtml(sh.token)}">حذف</button>
+          </div>
+        </div>
+        <div class="muted" dir="ltr">${escapeHtml(lanUrl)}</div>
+      </div>`;
+    })
+    .join('');
+
+  el.sharesList.querySelectorAll('[data-copy]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      await navigator.clipboard.writeText(btn.dataset.copy);
+      btn.textContent = 'کپی شد ✓';
+      setTimeout(() => (btn.textContent = 'کپی لینک'), 1500);
+    });
+  });
+
+  el.sharesList.querySelectorAll('[data-del-share]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      await fetch(`/api/shares/${encodeURIComponent(btn.dataset.delShare)}`, { method: 'DELETE' });
+    });
+  });
+}
+
+function addFilesToQueue(items) {
+  for (const item of items) {
+    state.queuedFiles.push(item);
+  }
+  renderQueue();
+}
+
+async function readEntryRecursively(entry, prefix = '') {
+  if (entry.isFile) {
+    const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+    return [{ file, relativePath: prefix ? `${prefix}/${file.name}` : file.name }];
+  }
+  if (entry.isDirectory) {
+    const reader = entry.createReader();
+    const collected = [];
+    while (true) {
+      const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+      if (!batch.length) break;
+      for (const child of batch) {
+        const sub = await readEntryRecursively(child, prefix ? `${prefix}/${entry.name}` : entry.name);
+        collected.push(...sub);
+      }
+    }
+    return collected;
+  }
+  return [];
+}
+
+function uploadBlob(url, blob) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(JSON.parse(xhr.responseText || '{}'));
+      } else {
+        reject(new Error(xhr.responseText || `HTTP ${xhr.status}`));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Network error during upload'));
+    xhr.send(blob);
+  });
+}
+
+async function sendQueueToSelectedPeer() {
+  const peer = getSelectedPeer();
+  if (!peer || state.queuedFiles.length === 0) return;
+
+  const filesPayload = state.queuedFiles.map((item) => ({
+    name: item.file.name,
+    relativePath: item.relativePath,
+    size: item.file.size,
+  }));
+
+  el.sendPeerBtn.disabled = true;
+  el.createShareBtn.disabled = true;
+
+  try {
+    showBanner(`در حال ارسال درخواست به ${peer.name}...`);
+    const offerRes = await fetch('/api/peers/send-offer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ peerIp: peer.ip, peerPort: peer.port, files: filesPayload }),
+    });
+    const offerData = await offerRes.json();
+    if (!offerRes.ok) throw new Error(offerData.error || 'خطا در ارسال درخواست');
+
+    showBanner(`منتظر تایید ${peer.name}...`);
+    const waitUrl = `/api/peers/wait-offer?peerIp=${encodeURIComponent(peer.ip)}&peerPort=${peer.port}&offerId=${encodeURIComponent(offerData.offerId)}&transferId=${encodeURIComponent(offerData.transferId)}`;
+    const waitRes = await fetch(waitUrl);
+    const waitData = await waitRes.json();
+    if (waitData.status !== 'accepted') {
+      showBanner(`درخواست توسط گیرنده رد شد یا منقضی شد (${waitData.status}).`);
+      return;
+    }
+
+    for (let i = 0; i < state.queuedFiles.length; i++) {
+      const item = state.queuedFiles[i];
+      showBanner(`در حال پرتاب فایل ${i + 1} از ${state.queuedFiles.length}: ${item.relativePath}`);
+      const uploadUrl = `/api/peers/proxy-upload?peerIp=${encodeURIComponent(peer.ip)}&peerPort=${peer.port}&offerId=${encodeURIComponent(offerData.offerId)}&transferId=${encodeURIComponent(offerData.transferId)}&fileIndex=${i}`;
+      await uploadBlob(uploadUrl, item.file);
+    }
+
+    showBanner('پرتاب با موفقیت انجام شد ✓');
+    state.queuedFiles = [];
+    renderQueue();
+  } catch (err) {
+    showBanner(`خطا: ${err.message}`);
+  } finally {
+    el.createShareBtn.disabled = false;
+    renderPeers();
+  }
+}
+
+async function createShareFromQueue() {
+  if (state.queuedFiles.length === 0) return;
+
+  el.sendPeerBtn.disabled = true;
+  el.createShareBtn.disabled = true;
+
+  try {
+    showBanner('در حال آماده‌سازی لینک شبکه داخلی...');
+    const res = await fetch('/api/shares', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        files: state.queuedFiles.map((item) => ({
+          name: item.file.name,
+          relativePath: item.relativePath,
+          size: item.file.size,
+        })),
+      }),
+    });
+    const share = await res.json();
+    if (!res.ok) throw new Error(share.error || 'خطا در ساخت لینک');
+
+    for (let i = 0; i < state.queuedFiles.length; i++) {
+      showBanner(`آماده‌سازی فایل ${i + 1} از ${state.queuedFiles.length}...`);
+      await uploadBlob(`/api/shares/${encodeURIComponent(share.token)}/files/${i}`, state.queuedFiles[i].file);
+    }
+
+    showBanner(`لینک آماده است: ${share.url}`);
+    state.queuedFiles = [];
+    renderQueue();
+  } catch (err) {
+    showBanner(`خطا: ${err.message}`);
+  } finally {
+    el.createShareBtn.disabled = false;
+    renderPeers();
+  }
+}
+
+function bindEvents() {
+  el.saveNameBtn.addEventListener('click', async () => {
+    const name = el.myNameInput.value.trim();
+    if (!name) return;
+    await fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+  });
+
+  el.manualPeerForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const ip = el.manualIpInput.value.trim();
+    const port = Number(el.manualPortInput.value) || 41235;
+    if (!ip) return;
+    hideBanner();
+    const res = await fetch('/api/peers/manual', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ip, port }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showBanner(`اتصال به ${ip}:${port} برقرار نشد: ${data.error}`);
+      return;
+    }
+    el.manualIpInput.value = '';
+    showBanner(`${data.peer.name} به لیست هم‌تیمی‌ها اضافه شد ✓`);
+  });
+
+  el.pickFilesBtn.addEventListener('click', () => el.fileInput.click());
+  el.pickFolderBtn.addEventListener('click', () => el.folderInput.click());
+
+  el.fileInput.addEventListener('change', (e) => {
+    const items = Array.from(e.target.files || []).map((file) => ({ file, relativePath: file.name }));
+    addFilesToQueue(items);
+    e.target.value = '';
+  });
+
+  el.folderInput.addEventListener('change', (e) => {
+    const items = Array.from(e.target.files || []).map((file) => ({
+      file,
+      relativePath: file.webkitRelativePath || file.name,
+    }));
+    addFilesToQueue(items);
+    e.target.value = '';
+  });
+
+  el.dropzone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    el.dropzone.classList.add('drag-over');
+  });
+
+  el.dropzone.addEventListener('dragleave', () => {
+    el.dropzone.classList.remove('drag-over');
+  });
+
+  el.dropzone.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    el.dropzone.classList.remove('drag-over');
+    const items = Array.from(e.dataTransfer?.items || []);
+    const collected = [];
+    for (const item of items) {
+      const entry = item.webkitGetAsEntry?.();
+      if (entry) {
+        collected.push(...(await readEntryRecursively(entry)));
+      } else {
+        const file = item.getAsFile?.();
+        if (file) collected.push({ file, relativePath: file.name });
+      }
+    }
+    addFilesToQueue(collected);
+  });
+
+  el.clearQueueBtn.addEventListener('click', () => {
+    state.queuedFiles = [];
+    renderQueue();
+  });
+
+  el.sendPeerBtn.addEventListener('click', sendQueueToSelectedPeer);
+  el.createShareBtn.addEventListener('click', createShareFromQueue);
+}
+
+function connectEvents() {
+  const es = new EventSource('/api/events');
+  es.addEventListener('state', (evt) => {
+    const next = JSON.parse(evt.data);
+    state.self = next.self;
+    state.peers = next.peers;
+    state.transfers = next.transfers;
+    renderHeader();
+    renderPeers();
+    renderTransfers();
+  });
+}
+
+bindEvents();
+connectEvents();

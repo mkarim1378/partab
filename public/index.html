@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>پرتاب (Partab) — انتقال فایل شبکه داخلی</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo">🚀</div>
+        <div>
+          <h1>پرتاب <span class="brand-en">Partab</span></h1>
+          <p class="subtitle">انتقال مستقیم فایل و پوشه روی شبکه داخلی — بدون اینترنت</p>
+        </div>
+      </div>
+
+      <div class="identity-card">
+        <div class="identity-row">
+          <label for="myNameInput">نام شما:</label>
+          <input id="myNameInput" type="text" maxlength="64" />
+          <button id="saveNameBtn" class="btn btn-ghost" type="button">ذخیره</button>
+        </div>
+        <div class="identity-meta">
+          <span id="myAddressBadge" class="badge badge-info" dir="ltr">...</span>
+          <span id="downloadDirText" class="muted" dir="ltr">...</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="grid">
+      <section class="panel">
+        <div class="panel-header">
+          <h2>هم‌تیمی‌های آنلاین</h2>
+          <span id="peerCountBadge" class="badge">0 آنلاین</span>
+        </div>
+
+        <div id="peersList" class="peers-list"></div>
+
+        <form id="manualPeerForm" class="manual-peer-form">
+          <input id="manualIpInput" type="text" placeholder="مثلاً 172.20.20.27" dir="ltr" />
+          <input id="manualPortInput" type="number" value="41235" dir="ltr" />
+          <button class="btn btn-secondary" type="submit">افزودن دستی IP</button>
+        </form>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2>پرتاب فایل یا پوشه</h2>
+          <span id="selectedPeerLabel" class="badge badge-muted">هم‌تیمی انتخاب نشده</span>
+        </div>
+
+        <div id="dropzone" class="dropzone" tabindex="0">
+          <div class="dropzone-icon">📦</div>
+          <p class="dropzone-title">فایل یا پوشه را اینجا بکشید و رها کنید</p>
+          <p class="dropzone-sub">انتقال مستقیم دیسک به دیسک با حداکثر سرعت شبکه محلی</p>
+          <div class="dropzone-actions">
+            <button id="pickFilesBtn" class="btn btn-secondary" type="button">انتخاب فایل</button>
+            <button id="pickFolderBtn" class="btn btn-secondary" type="button">انتخاب پوشه</button>
+          </div>
+          <input id="fileInput" type="file" multiple hidden />
+          <input id="folderInput" type="file" webkitdirectory multiple hidden />
+        </div>
+
+        <div id="queueBox" class="queue-box hidden">
+          <div class="queue-summary">
+            <span id="queueStats">0 فایل</span>
+            <button id="clearQueueBtn" class="btn btn-ghost btn-sm" type="button">پاک کردن</button>
+          </div>
+          <ul id="queueList" class="queue-list"></ul>
+          <div class="send-actions">
+            <button id="sendPeerBtn" class="btn btn-primary" type="button">🚀 پرتاب به هم‌تیمی</button>
+            <button id="createShareBtn" class="btn btn-accent" type="button">🔗 ساخت لینک شبکه داخلی</button>
+          </div>
+        </div>
+
+        <div id="uploadStatusBanner" class="status-banner hidden"></div>
+      </section>
+    </main>
+
+    <section class="panel transfers-panel">
+      <div class="panel-header">
+        <h2>درخواست‌ها، انتقال‌ها و لینک‌های اشتراک</h2>
+      </div>
+
+      <div class="transfers-grid">
+        <div>
+          <h3 class="subhead">درخواست‌های دریافتی</h3>
+          <div id="incomingList" class="cards-stack"></div>
+        </div>
+        <div>
+          <h3 class="subhead">ارسال‌های شما و لینک‌ها</h3>
+          <div id="outgoingList" class="cards-stack"></div>
+          <div id="sharesList" class="cards-stack"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

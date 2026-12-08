@@ -1,0 +1,423 @@
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { getLocalLanInterfaces, getPrimaryLanIp } from './network.js';
+import { requestJson } from './transfer.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+};
+
+function sendJson(res, status, data) {
+  const payload = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(payload),
+    'Cache-Control': 'no-store',
+  });
+  res.end(payload);
+}
+
+async function readJsonBody(req, limitBytes = 1024 * 1024) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > limitBytes) throw new Error('JSON body too large');
+    chunks.push(chunk);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8');
+  return raw ? JSON.parse(raw) : {};
+}
+
+function normalizeRemoteIp(req) {
+  const addr = req.socket?.remoteAddress || '';
+  return addr.replace(/^::ffff:/, '');
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function formatBytes(bytes) {
+  if (!bytes) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+  return `${(bytes / 1024 ** i).toFixed(i === 0 ? 0 : 2)} ${units[i]}`;
+}
+
+/**
+ * Create the Partab HTTP server handling UI, P2P streaming, SSE, and share links.
+ */
+export function createPartabServer({ config, discovery, transfers }) {
+  const sseClients = new Set();
+
+  const buildState = () => ({
+    self: {
+      id: discovery.id,
+      name: discovery.name,
+      ip: getPrimaryLanIp(),
+      port: config.httpPort,
+      platform: process.platform,
+      interfaces: getLocalLanInterfaces(),
+    },
+    peers: discovery.getPeers(),
+    transfers: transfers.getSnapshot(),
+  });
+
+  const broadcastState = () => {
+    if (sseClients.size === 0) return;
+    const frame = `event: state\ndata: ${JSON.stringify(buildState())}\n\n`;
+    for (const res of sseClients) {
+      try {
+        res.write(frame);
+      } catch {
+        sseClients.delete(res);
+      }
+    }
+  };
+
+  discovery.on('peers', broadcastState);
+  transfers.on('state', broadcastState);
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+      const pathname = url.pathname;
+
+      // Static UI assets
+      if (req.method === 'GET' && (pathname === '/' || pathname === '/styles.css' || pathname === '/app.js')) {
+        const relFile = pathname === '/' ? 'index.html' : pathname.slice(1);
+        const filePath = path.join(PUBLIC_DIR, relFile);
+        const ext = path.extname(filePath);
+        const content = await fsp.readFile(filePath);
+        res.writeHead(200, {
+          'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+          'Content-Length': content.length,
+        });
+        res.end(content);
+        return;
+      }
+
+      // Identity & State
+      if (req.method === 'GET' && pathname === '/api/info') {
+        sendJson(res, 200, {
+          id: discovery.id,
+          name: discovery.name,
+          ip: getPrimaryLanIp(),
+          port: config.httpPort,
+          platform: process.platform,
+        });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/state') {
+        sendJson(res, 200, buildState());
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/events') {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
+        res.write(`event: state\ndata: ${JSON.stringify(buildState())}\n\n`);
+        sseClients.add(res);
+        req.on('close', () => sseClients.delete(res));
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/settings') {
+        const body = await readJsonBody(req);
+        if (typeof body.name === 'string' && body.name.trim()) {
+          discovery.name = body.name.trim().slice(0, 64);
+          discovery.announce();
+          broadcastState();
+        }
+        sendJson(res, 200, { ok: true, name: discovery.name });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/peers/manual') {
+        const body = await readJsonBody(req);
+        const ip = String(body.ip || '').trim();
+        const port = Number(body.port) || config.httpPort;
+        if (!ip) {
+          sendJson(res, 400, { error: 'IP address is required' });
+          return;
+        }
+        const info = await requestJson(`http://${ip}:${port}/api/info`, { timeoutMs: 3000 });
+        discovery.upsertManualPeer({
+          id: info.id,
+          name: info.name || ip,
+          ip,
+          port: info.port || port,
+          platform: info.platform || 'unknown',
+        });
+        sendJson(res, 200, { ok: true, peer: info });
+        return;
+      }
+
+      // Sender browser -> proxy offer/wait/upload to peer (avoids browser CORS/PNA limits)
+      if (req.method === 'POST' && pathname === '/api/peers/send-offer') {
+        const body = await readJsonBody(req);
+        const { peerIp, peerPort, files } = body;
+        if (!peerIp || !peerPort || !Array.isArray(files) || files.length === 0) {
+          sendJson(res, 400, { error: 'peerIp, peerPort, and files are required' });
+          return;
+        }
+
+        const transfer = transfers.createOutgoingTransfer({
+          peer: { ip: peerIp, port: Number(peerPort) },
+          files,
+        });
+
+        try {
+          const offerRes = await requestJson(`http://${peerIp}:${peerPort}/api/offers`, {
+            method: 'POST',
+            body: {
+              offerId: transfer.id,
+              sender: { name: discovery.name },
+              files: transfer.files.map((f) => ({
+                name: f.name,
+                relativePath: f.relativePath,
+                size: f.size,
+              })),
+            },
+          });
+          sendJson(res, 200, { transferId: transfer.id, offerId: offerRes.offerId });
+        } catch (err) {
+          transfer.status = 'failed';
+          transfer.error = err.message;
+          transfer.completedAt = Date.now();
+          broadcastState();
+          sendJson(res, 502, { error: `Peer unreachable: ${err.message}` });
+        }
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/peers/wait-offer') {
+        const peerIp = url.searchParams.get('peerIp');
+        const peerPort = url.searchParams.get('peerPort');
+        const offerId = url.searchParams.get('offerId');
+        const transferId = url.searchParams.get('transferId') || offerId;
+        if (!peerIp || !peerPort || !offerId) {
+          sendJson(res, 400, { error: 'Missing query parameters' });
+          return;
+        }
+
+        const result = await requestJson(`http://${peerIp}:${peerPort}/api/offers/${offerId}/wait`, {
+          timeoutMs: 65000,
+        });
+        const transfer = transfers.outgoingTransfers.get(transferId);
+        if (transfer && result.status !== 'accepted') {
+          transfer.status = result.status === 'rejected' ? 'rejected' : 'expired';
+          transfer.completedAt = Date.now();
+          broadcastState();
+        }
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/peers/proxy-upload') {
+        const peerIp = url.searchParams.get('peerIp');
+        const peerPort = Number(url.searchParams.get('peerPort'));
+        const offerId = url.searchParams.get('offerId');
+        const transferId = url.searchParams.get('transferId') || offerId;
+        const fileIndex = Number(url.searchParams.get('fileIndex'));
+        const size = req.headers['content-length'];
+
+        if (!peerIp || !peerPort || !offerId || Number.isNaN(fileIndex)) {
+          sendJson(res, 400, { error: 'Missing proxy upload parameters' });
+          return;
+        }
+
+        await new Promise((resolve, reject) => {
+          const headers = { 'Content-Type': 'application/octet-stream' };
+          if (size !== undefined) headers['Content-Length'] = size;
+
+          const upstream = http.request(
+            {
+              hostname: peerIp,
+              port: peerPort,
+              path: `/api/upload/${offerId}/${fileIndex}`,
+              method: 'POST',
+              headers,
+            },
+            (upRes) => {
+              const chunks = [];
+              upRes.on('data', (c) => chunks.push(c));
+              upRes.on('end', () => {
+                const raw = Buffer.concat(chunks).toString('utf8');
+                let parsed = {};
+                try {
+                  parsed = raw ? JSON.parse(raw) : {};
+                } catch {
+                  parsed = { raw };
+                }
+                if (upRes.statusCode >= 400) {
+                  reject(new Error(parsed.error || `Upstream HTTP ${upRes.statusCode}`));
+                  return;
+                }
+                transfers.recordOutgoingProxyBytes(transferId, fileIndex, 0, true);
+                sendJson(res, 200, parsed);
+                resolve();
+              });
+            }
+          );
+
+          upstream.on('error', reject);
+          req.on('data', (chunk) => {
+            transfers.recordOutgoingProxyBytes(transferId, fileIndex, chunk.length, false);
+          });
+          req.on('error', (err) => upstream.destroy(err));
+          req.pipe(upstream);
+        });
+        return;
+      }
+
+      // Receiver P2P routes
+      if (req.method === 'POST' && pathname === '/api/offers') {
+        const body = await readJsonBody(req);
+        const offer = transfers.createIncomingOffer({
+          offerId: body.offerId,
+          sender: {
+            name: body.sender?.name || 'Peer',
+            ip: normalizeRemoteIp(req),
+          },
+          files: body.files,
+        });
+        sendJson(res, 200, { offerId: offer.id });
+        return;
+      }
+
+      const waitMatch = /^\/api\/offers\/([^/]+)\/wait$/.exec(pathname);
+      if (req.method === 'GET' && waitMatch) {
+        const status = await transfers.waitForDecision(waitMatch[1], 60000);
+        sendJson(res, 200, { status });
+        return;
+      }
+
+      const respondMatch = /^\/api\/offers\/([^/]+)\/respond$/.exec(pathname);
+      if (req.method === 'POST' && respondMatch) {
+        const body = await readJsonBody(req);
+        const offer = transfers.respondToOffer(respondMatch[1], Boolean(body.accepted));
+        sendJson(res, 200, { ok: true, status: offer.status });
+        return;
+      }
+
+      const uploadMatch = /^\/api\/upload\/([^/]+)\/(\d+)$/.exec(pathname);
+      if (req.method === 'POST' && uploadMatch) {
+        const saved = await transfers.receiveFileStream(uploadMatch[1], Number(uploadMatch[2]), req);
+        sendJson(res, 200, { ok: true, sha256: saved.sha256, size: saved.receivedBytes });
+        return;
+      }
+
+      // Share link routes
+      if (req.method === 'POST' && pathname === '/api/shares') {
+        const body = await readJsonBody(req);
+        const share = await transfers.createShare({
+          filesMeta: body.files || [],
+          staged: true,
+        });
+        const lanIp = getPrimaryLanIp();
+        sendJson(res, 200, {
+          token: share.token,
+          url: `http://${lanIp}:${config.httpPort}/d/${share.token}`,
+        });
+        return;
+      }
+
+      const stageMatch = /^\/api\/shares\/([^/]+)\/files\/(\d+)$/.exec(pathname);
+      if (req.method === 'POST' && stageMatch) {
+        const file = await transfers.stageShareFile(stageMatch[1], Number(stageMatch[2]), req);
+        sendJson(res, 200, { ok: true, size: file.size });
+        return;
+      }
+
+      const delShareMatch = /^\/api\/shares\/([^/]+)$/.exec(pathname);
+      if (req.method === 'DELETE' && delShareMatch) {
+        const deleted = await transfers.deleteShare(delShareMatch[1]);
+        sendJson(res, deleted ? 200 : 404, { ok: deleted });
+        return;
+      }
+
+      const sharePageMatch = /^\/d\/([^/]+)$/.exec(pathname);
+      if (req.method === 'GET' && sharePageMatch) {
+        const share = transfers.shares.get(sharePageMatch[1]);
+        if (!share) {
+          res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end('<h2>لینک منقضی شده یا وجود ندارد</h2>');
+          return;
+        }
+        const rows = share.files
+          .map(
+            (f) =>
+              `<li style="display:flex;justify-content:space-between;align-items:center;padding:12px;border-bottom:1px solid #2a3346;">
+                <div><strong>${escapeHtml(f.relativePath)}</strong><div style="font-size:12px;color:#94a3b8">${formatBytes(f.size)}</div></div>
+                <a href="/d/${escapeHtml(share.token)}/${f.index}" style="background:#38bdf8;color:#0f172a;padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:700;">دانلود</a>
+              </li>`
+          )
+          .join('');
+        const html = `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>پرتاب — دانلود فایل</title></head>
+        <body style="margin:0;background:#0b1120;color:#e2e8f0;font-family:system-ui,Segoe UI,sans-serif;display:flex;justify-content:center;padding:32px 16px;">
+          <div style="width:100%;max-width:640px;background:#111827;border:1px solid #1e293b;border-radius:16px;padding:24px;">
+            <h1 style="margin:0 0 8px;font-size:22px;">🚀 پرتاب (Partab)</h1>
+            <p style="margin:0 0 18px;color:#94a3b8;font-size:14px;">انتقال مستقیم در شبکه داخلی (بدون مصرف اینترنت)</p>
+            <ul style="list-style:none;margin:0;padding:0;border:1px solid #2a3346;border-radius:12px;overflow:hidden;">${rows}</ul>
+          </div>
+        </body></html>`;
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(html);
+        return;
+      }
+
+      const shareDlMatch = /^\/d\/([^/]+)\/(\d+)$/.exec(pathname);
+      if (req.method === 'GET' && shareDlMatch) {
+        await transfers.serveShareFile(req, res, shareDlMatch[1], Number(shareDlMatch[2]));
+        return;
+      }
+
+      sendJson(res, 404, { error: 'Not found' });
+    } catch (err) {
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: err.message || 'Internal server error' });
+      } else {
+        res.destroy();
+      }
+    }
+  });
+
+  // Disable request timeout so multi-GB LAN transfers never time out mid-stream
+  server.requestTimeout = 0;
+  server.headersTimeout = 60000;
+
+  const keepAlive = setInterval(() => {
+    for (const client of sseClients) {
+      try {
+        client.write(': ping\n\n');
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  }, 15000);
+  keepAlive.unref();
+
+  server.on('close', () => clearInterval(keepAlive));
+
+  return server;
+}
