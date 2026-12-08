@@ -1,0 +1,15 @@
+{
+  "name": "partab",
+  "version": "0.1.0",
+  "description": "High-speed zero-internet LAN file transfer tool (پرتاب)",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.js",
+    "bench": "node scripts/bench.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
