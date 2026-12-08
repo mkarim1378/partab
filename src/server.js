@@ -2,12 +2,24 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
+import sea from 'node:sea';
 import { fileURLToPath } from 'node:url';
 import { getLocalLanInterfaces, getPrimaryLanIp } from './network.js';
 import { requestJson } from './transfer.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
+const PUBLIC_DIR = import.meta.url
+  ? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public')
+  : path.resolve(process.cwd(), 'public');
+
+/**
+ * Load a static UI asset from embedded SEA bundle or local public directory.
+ */
+async function loadPublicAsset(relFile) {
+  if (sea.isSea()) {
+    return Buffer.from(sea.getRawAsset(relFile));
+  }
+  return fsp.readFile(path.join(PUBLIC_DIR, relFile));
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -101,9 +113,8 @@ export function createPartabServer({ config, discovery, transfers }) {
       // Static UI assets
       if (req.method === 'GET' && (pathname === '/' || pathname === '/styles.css' || pathname === '/app.js')) {
         const relFile = pathname === '/' ? 'index.html' : pathname.slice(1);
-        const filePath = path.join(PUBLIC_DIR, relFile);
-        const ext = path.extname(filePath);
-        const content = await fsp.readFile(filePath);
+        const ext = path.extname(relFile);
+        const content = await loadPublicAsset(relFile);
         res.writeHead(200, {
           'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
           'Content-Length': content.length,
