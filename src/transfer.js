@@ -150,6 +150,50 @@ export function streamUpload(urlStr, readable, contentLength, onBytes) {
 }
 
 /**
+ * Stream a disk file as an attachment download with HTTP Range support.
+ */
+export async function serveFileWithRange(req, res, diskPath, fileName) {
+  const stat = await fsp.stat(diskPath);
+  const total = stat.size;
+  const encodedName = encodeURIComponent(fileName);
+  const range = req.headers.range;
+
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (!match) {
+      res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+      res.end();
+      return;
+    }
+    const start = match[1] ? Number(match[1]) : 0;
+    const end = match[2] ? Math.min(Number(match[2]), total - 1) : total - 1;
+    if (start > end || start >= total) {
+      res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+      res.end();
+      return;
+    }
+
+    res.writeHead(206, {
+      'Content-Range': `bytes ${start}-${end}/${total}`,
+      'Accept-Ranges': 'bytes',
+      'Content-Length': String(end - start + 1),
+      'Content-Type': 'application/octet-stream',
+      'Content-Disposition': `attachment; filename*=UTF-8''${encodedName}`,
+    });
+    await pipeline(fs.createReadStream(diskPath, { start, end, highWaterMark: STREAM_HIGH_WATER_MARK }), res);
+    return;
+  }
+
+  res.writeHead(200, {
+    'Accept-Ranges': 'bytes',
+    'Content-Length': String(total),
+    'Content-Type': 'application/octet-stream',
+    'Content-Disposition': `attachment; filename*=UTF-8''${encodedName}`,
+  });
+  await pipeline(fs.createReadStream(diskPath, { highWaterMark: STREAM_HIGH_WATER_MARK }), res);
+}
+
+/**
  * Manages incoming offers, outgoing transfers, and LAN share links.
  */
 export class TransferManager extends EventEmitter {
@@ -536,45 +580,16 @@ export class TransferManager extends EventEmitter {
       res.end('File not found');
       return;
     }
+    await serveFileWithRange(req, res, file.diskPath, file.name);
+  }
 
-    const stat = await fsp.stat(file.diskPath);
-    const total = stat.size;
-    const encodedName = encodeURIComponent(file.name);
-    const range = req.headers.range;
-
-    if (range) {
-      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
-      if (!match) {
-        res.writeHead(416, { 'Content-Range': `bytes */${total}` });
-        res.end();
-        return;
-      }
-      const start = match[1] ? Number(match[1]) : 0;
-      const end = match[2] ? Math.min(Number(match[2]), total - 1) : total - 1;
-      if (start > end || start >= total) {
-        res.writeHead(416, { 'Content-Range': `bytes */${total}` });
-        res.end();
-        return;
-      }
-
-      res.writeHead(206, {
-        'Content-Range': `bytes ${start}-${end}/${total}`,
-        'Accept-Ranges': 'bytes',
-        'Content-Length': String(end - start + 1),
-        'Content-Type': 'application/octet-stream',
-        'Content-Disposition': `attachment; filename*=UTF-8''${encodedName}`,
-      });
-      await pipeline(fs.createReadStream(file.diskPath, { start, end, highWaterMark: STREAM_HIGH_WATER_MARK }), res);
-      return;
-    }
-
-    res.writeHead(200, {
-      'Accept-Ranges': 'bytes',
-      'Content-Length': String(total),
-      'Content-Type': 'application/octet-stream',
-      'Content-Disposition': `attachment; filename*=UTF-8''${encodedName}`,
-    });
-    await pipeline(fs.createReadStream(file.diskPath, { highWaterMark: STREAM_HIGH_WATER_MARK }), res);
+  /**
+   * Look up a fully received incoming file; returns null unless it finished saving.
+   */
+  getReceivedFile(offerId, fileIndex) {
+    const file = this.incomingOffers.get(offerId)?.files[fileIndex];
+    if (!file || file.status !== 'completed' || !file.savedPath) return null;
+    return file;
   }
 
   /**

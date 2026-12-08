@@ -1,4 +1,4 @@
-import fs from 'node:fs';
+import { spawn } from 'node:child_process';
 import fsp from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
@@ -6,7 +6,7 @@ import sea from 'node:sea';
 import { fileURLToPath } from 'node:url';
 import { ensureWindowsFirewall } from './firewall.js';
 import { getLocalLanInterfaces, getPrimaryLanIp } from './network.js';
-import { requestJson } from './transfer.js';
+import { requestJson, serveFileWithRange } from './transfer.js';
 
 const PUBLIC_DIR = import.meta.url
   ? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public')
@@ -55,6 +55,32 @@ async function readJsonBody(req, limitBytes = 1024 * 1024) {
 function normalizeRemoteIp(req) {
   const addr = req.socket?.remoteAddress || '';
   return addr.replace(/^::ffff:/, '');
+}
+
+/**
+ * True when a request comes from this machine (loopback or one of its own LAN addresses).
+ */
+export function isLocalRequest(remoteIp, ownAddresses = getLocalLanInterfaces().map((i) => i.address)) {
+  const ip = String(remoteIp || '').replace(/^::ffff:/, '');
+  if (ip === '::1' || ip.startsWith('127.')) return true;
+  return ownAddresses.includes(ip);
+}
+
+/**
+ * Open the OS file manager with the given file selected (never executes the file).
+ */
+function revealInFileManager(filePath) {
+  const opts = { detached: true, stdio: 'ignore' };
+  let child;
+  if (process.platform === 'win32') {
+    child = spawn('explorer.exe', [`/select,"${filePath}"`], { ...opts, windowsVerbatimArguments: true });
+  } else if (process.platform === 'darwin') {
+    child = spawn('open', ['-R', filePath], opts);
+  } else {
+    child = spawn('xdg-open', [path.dirname(filePath)], opts);
+  }
+  child.on('error', () => {});
+  child.unref();
 }
 
 function escapeHtml(str) {
@@ -349,6 +375,30 @@ export function createPartabServer({ config, discovery, transfers, firewallState
         const saved = await transfers.receiveFileStream(uploadMatch[1], Number(uploadMatch[2]), req);
         sendJson(res, 200, { ok: true, sha256: saved.sha256, size: saved.receivedBytes });
         return;
+      }
+
+      // Receiver UI: save a received file via the browser, or reveal it in the file manager.
+      // Local-only so other LAN machines cannot pull files this machine received.
+      const receivedMatch = /^\/api\/received\/([^/]+)\/(\d+)(\/reveal)?$/.exec(pathname);
+      if (receivedMatch && (req.method === 'GET' || req.method === 'POST')) {
+        if (!isLocalRequest(req.socket?.remoteAddress)) {
+          sendJson(res, 403, { error: 'Only available on this computer' });
+          return;
+        }
+        const file = transfers.getReceivedFile(receivedMatch[1], Number(receivedMatch[2]));
+        if (!file) {
+          sendJson(res, 404, { error: 'Received file not found' });
+          return;
+        }
+        if (receivedMatch[3] && req.method === 'POST') {
+          revealInFileManager(file.savedPath);
+          sendJson(res, 200, { ok: true });
+          return;
+        }
+        if (!receivedMatch[3] && req.method === 'GET') {
+          await serveFileWithRange(req, res, file.savedPath, file.name);
+          return;
+        }
       }
 
       // Share link routes

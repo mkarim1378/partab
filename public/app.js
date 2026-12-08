@@ -172,6 +172,48 @@ function statusBadge(status) {
   }
 }
 
+function renderReceivedFiles(offer) {
+  const done = offer.files.filter((f) => f.status === 'completed' && f.savedPath);
+  if (done.length === 0) return '';
+  const base = `/api/received/${encodeURIComponent(offer.id)}`;
+  const rows = done
+    .map(
+      (f) => `
+      <li class="received-file">
+        <div>
+          <div dir="ltr">${escapeHtml(f.relativePath)} <span class="muted">(${formatBytes(f.size)})</span></div>
+          <div class="muted saved-path" dir="ltr">${escapeHtml(f.savedPath)}</div>
+        </div>
+        <div class="card-actions">
+          <button class="btn btn-secondary btn-sm" data-reveal="${base}/${f.index}/reveal">نمایش در پوشه</button>
+          <a class="btn btn-accent btn-sm" href="${base}/${f.index}" download="${escapeHtml(f.name)}">ذخیره در…</a>
+        </div>
+      </li>`
+    )
+    .join('');
+  return `
+    <div class="received-box">
+      <div class="muted">✅ فایل‌ها در پوشه پرتاب ذخیره شدند. برای ذخیره یک کپی در مسیر دلخواه «ذخیره در…» را بزنید.</div>
+      <ul class="received-list">${rows}</ul>
+    </div>`;
+}
+
+// Offers already completed before this page loaded; null until the first snapshot arrives.
+let announcedOffers = null;
+
+function announceCompletedOffers() {
+  const completed = (state.transfers.incoming || []).filter((o) => o.status === 'completed');
+  if (announcedOffers === null) {
+    announcedOffers = new Set(completed.map((o) => o.id));
+    return;
+  }
+  for (const offer of completed) {
+    if (announcedOffers.has(offer.id)) continue;
+    announcedOffers.add(offer.id);
+    showBanner(`دریافت ${offer.files.length} فایل از ${offer.sender.name} تکمیل شد ✓ — ذخیره در: ${state.transfers.downloadDir}`);
+  }
+}
+
 function renderTransfers() {
   const incoming = state.transfers.incoming || [];
   if (incoming.length === 0) {
@@ -201,21 +243,10 @@ function renderTransfers() {
                 : ''
             }
           </div>
+          ${renderReceivedFiles(offer)}
         </div>`;
       })
       .join('');
-
-    el.incomingList.querySelectorAll('[data-respond]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const offerId = btn.dataset.respond;
-        const accepted = btn.dataset.accept === '1';
-        await fetch(`/api/offers/${encodeURIComponent(offerId)}/respond`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ accepted }),
-        });
-      });
-    });
   }
 
   const outgoing = state.transfers.outgoing || [];
@@ -484,6 +515,28 @@ function bindEvents() {
     renderQueue();
   });
 
+  // Delegated: the incoming list is re-rendered on every SSE frame.
+  el.incomingList.addEventListener('click', async (e) => {
+    const respondBtn = e.target.closest('[data-respond]');
+    if (respondBtn) {
+      respondBtn.disabled = true;
+      await fetch(`/api/offers/${encodeURIComponent(respondBtn.dataset.respond)}/respond`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accepted: respondBtn.dataset.accept === '1' }),
+      });
+      return;
+    }
+    const revealBtn = e.target.closest('[data-reveal]');
+    if (revealBtn) {
+      const res = await fetch(revealBtn.dataset.reveal, { method: 'POST' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showBanner(`باز کردن پوشه ممکن نشد: ${data.error || res.status}`);
+      }
+    }
+  });
+
   el.sendPeerBtn.addEventListener('click', sendQueueToSelectedPeer);
   el.createShareBtn.addEventListener('click', createShareFromQueue);
 
@@ -513,6 +566,7 @@ function connectEvents() {
     renderHeader();
     renderPeers();
     renderTransfers();
+    announceCompletedOffers();
   });
 }
 

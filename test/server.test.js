@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { PeerDiscovery } from '../src/discovery.js';
-import { createPartabServer } from '../src/server.js';
+import { createPartabServer, isLocalRequest } from '../src/server.js';
 import { TransferManager } from '../src/transfer.js';
 
 async function startTestInstance(name, downloadDir) {
@@ -94,6 +94,15 @@ test('Partab server serves UI, proxies P2P offer/upload, and serves/cleans share
     const saved = await fsp.readFile(path.join(tmpRoot, 'b', 'team', 'doc.bin'));
     assert.deepEqual(saved, payload);
 
+    // 3b. Receiver can save the received file from its own UI
+    const recvRes = await fetch(`http://127.0.0.1:${instB.port}/api/received/${offer.offerId}/0`);
+    assert.equal(recvRes.status, 200);
+    assert.match(recvRes.headers.get('content-disposition'), /attachment; filename\*=UTF-8''doc\.bin/);
+    assert.deepEqual(Buffer.from(await recvRes.arrayBuffer()), payload);
+
+    const missingRes = await fetch(`http://127.0.0.1:${instB.port}/api/received/${offer.offerId}/5`);
+    assert.equal(missingRes.status, 404);
+
     // 4. Share creation, staging, download page, file download, and deletion
     const shareRes = await fetch(`http://127.0.0.1:${instA.port}/api/shares`, {
       method: 'POST',
@@ -123,4 +132,15 @@ test('Partab server serves UI, proxies P2P offer/upload, and serves/cleans share
     await instB.stop();
     await fsp.rm(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test('isLocalRequest allows only this machine', () => {
+  const own = ['192.168.1.10'];
+  assert.equal(isLocalRequest('127.0.0.1', own), true);
+  assert.equal(isLocalRequest('::1', own), true);
+  assert.equal(isLocalRequest('::ffff:127.0.0.1', own), true);
+  assert.equal(isLocalRequest('::ffff:192.168.1.10', own), true);
+  assert.equal(isLocalRequest('192.168.1.11', own), false);
+  assert.equal(isLocalRequest('', own), false);
+  assert.equal(isLocalRequest(undefined, own), false);
 });

@@ -132,6 +132,23 @@ input:focus { border-color: var(--primary); }
 .btn-danger { background: rgba(248, 113, 113, 0.18); color: var(--danger); border: 1px solid rgba(248, 113, 113, 0.35); }
 .btn-ghost { background: transparent; color: var(--muted); border: 1px solid var(--border); }
 .btn-sm { padding: 5px 10px; font-size: 12px; }
+a.btn { display: inline-block; text-decoration: none; }
+
+.received-box { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.received-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.received-file {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.received-file > div:first-child { min-width: 0; flex: 1; }
+.saved-path { font-size: 11px; overflow-wrap: anywhere; }
 
 .grid {
   display: grid;
