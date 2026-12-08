@@ -9,6 +9,8 @@ import { pipeline } from 'node:stream/promises';
 import { STREAM_HIGH_WATER_MARK } from './config.js';
 
 const INVALID_WIN_CHARS = /[<>:"|?*\x00-\x1f]/g;
+const ACTIVE_INCOMING = new Set(['pending', 'accepted', 'transferring']);
+const ACTIVE_OUTGOING = new Set(['waiting_accept', 'transferring']);
 
 /**
  * Sanitize a relative file path to prevent directory traversal and illegal characters.
@@ -204,6 +206,66 @@ export class TransferManager extends EventEmitter {
     this.outgoingTransfers = new Map();
     this.shares = new Map();
     this._waiters = new Map();
+    this._incomingStreams = new Map(); // offerId -> Set<Readable> being written to disk
+    this._outgoingRequests = new Map(); // transferId -> Set<ClientRequest> streaming to the peer
+  }
+
+  _resolveWaiters(offerId, status) {
+    const waiters = this._waiters.get(offerId) || [];
+    for (const resolve of waiters) resolve(status);
+    this._waiters.delete(offerId);
+  }
+
+  /**
+   * Cancel an incoming offer (before or during transfer) and abort any upload in progress.
+   * `by` is 'receiver' or 'sender'. Files already fully received are kept.
+   */
+  cancelIncoming(offerId, by) {
+    const offer = this.incomingOffers.get(offerId);
+    if (!offer) throw new Error('Offer not found');
+    if (!ACTIVE_INCOMING.has(offer.status)) return offer;
+
+    offer.status = 'canceled';
+    offer.canceledBy = by;
+    offer.completedAt = Date.now();
+    this._resolveWaiters(offerId, 'canceled');
+    for (const stream of this._incomingStreams.get(offerId) || []) {
+      stream.destroy(new Error('Transfer canceled'));
+    }
+    this.emit('state', this.getSnapshot());
+    return offer;
+  }
+
+  /**
+   * Cancel an outgoing transfer and abort any request currently streaming to the peer.
+   * `by` is 'sender' or 'receiver'.
+   */
+  cancelOutgoing(transferId, by) {
+    const transfer = this.outgoingTransfers.get(transferId);
+    if (!transfer) throw new Error('Transfer not found');
+    if (!ACTIVE_OUTGOING.has(transfer.status)) return transfer;
+
+    transfer.status = 'canceled';
+    transfer.canceledBy = by;
+    transfer.completedAt = Date.now();
+    for (const req of this._outgoingRequests.get(transferId) || []) {
+      req.destroy(new Error('Transfer canceled'));
+    }
+    this.emit('state', this.getSnapshot());
+    return transfer;
+  }
+
+  /**
+   * Track a request streaming file data to a peer so cancelOutgoing can abort it.
+   */
+  trackOutgoingRequest(transferId, req) {
+    const set = this._outgoingRequests.get(transferId) || new Set();
+    set.add(req);
+    this._outgoingRequests.set(transferId, set);
+    req.on('close', () => {
+      set.delete(req);
+      if (set.size === 0) this._outgoingRequests.delete(transferId);
+    });
   }
 
   /**
@@ -242,8 +304,11 @@ export class TransferManager extends EventEmitter {
       direction: 'incoming',
       sender: {
         name: String(sender?.name || 'Unknown'),
+        hostname: String(sender?.hostname || ''),
         ip: String(sender?.ip || ''),
+        port: Number(sender?.port) || null,
       },
+      canceledBy: null,
       files: normalizedFiles,
       totalBytes,
       transferredBytes: 0,
@@ -275,10 +340,7 @@ export class TransferManager extends EventEmitter {
       offer.completedAt = Date.now();
     }
 
-    const waiters = this._waiters.get(offerId) || [];
-    for (const resolve of waiters) resolve(offer.status);
-    this._waiters.delete(offerId);
-
+    this._resolveWaiters(offerId, offer.status);
     this.emit('state', this.getSnapshot());
     return offer;
   }
@@ -353,15 +415,37 @@ export class TransferManager extends EventEmitter {
     });
     meter.emitProgress = () => this.emit('state', this.getSnapshot());
 
+    const streams = this._incomingStreams.get(offerId) || new Set();
+    streams.add(readable);
+    this._incomingStreams.set(offerId, streams);
+
     const writeStream = fs.createWriteStream(target, { highWaterMark: STREAM_HIGH_WATER_MARK });
-    await pipeline(readable, meter, writeStream);
+    try {
+      await pipeline(readable, meter, writeStream);
+    } catch (err) {
+      // Drop the partial file; a canceled or broken upload must not look like a real file.
+      await fsp.rm(target, { force: true }).catch(() => {});
+      if (offer.status === 'canceled') {
+        fileEntry.status = 'canceled';
+        throw new Error('Transfer canceled');
+      }
+      fileEntry.status = 'failed';
+      offer.status = 'failed';
+      offer.error = err.message;
+      offer.completedAt = Date.now();
+      this.emit('state', this.getSnapshot());
+      throw err;
+    } finally {
+      streams.delete(readable);
+      if (streams.size === 0) this._incomingStreams.delete(offerId);
+    }
 
     fileEntry.status = 'completed';
     fileEntry.sha256 = hash.digest('hex');
     fileEntry.savedPath = target;
 
     const allDone = offer.files.every((f) => f.status === 'completed');
-    if (allDone) {
+    if (allDone && offer.status === 'transferring') {
       offer.status = 'completed';
       offer.completedAt = Date.now();
       const elapsedSec = Math.max(0.001, (offer.completedAt - (offer.startedAt || offer.completedAt)) / 1000);
@@ -394,6 +478,7 @@ export class TransferManager extends EventEmitter {
       transferredBytes: 0,
       speedBps: 0,
       status: 'waiting_accept',
+      canceledBy: null,
       createdAt: Date.now(),
       startedAt: null,
       completedAt: null,
@@ -490,7 +575,7 @@ export class TransferManager extends EventEmitter {
    */
   recordOutgoingProxyBytes(transferId, fileIndex, bytes, done = false) {
     const transfer = this.outgoingTransfers.get(transferId);
-    if (!transfer) return;
+    if (!transfer || !ACTIVE_OUTGOING.has(transfer.status)) return;
     if (!transfer.startedAt) transfer.startedAt = Date.now();
     transfer.status = 'transferring';
 

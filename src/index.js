@@ -1,24 +1,88 @@
-import { exec } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { format } from 'node:util';
+import { isAutostartSupported, setAutostart } from './autostart.js';
 import { loadConfig } from './config.js';
 import { PeerDiscovery } from './discovery.js';
 import { ensureWindowsFirewall } from './firewall.js';
 import { getPrimaryLanIp } from './network.js';
 import { createPartabServer } from './server.js';
-import { TransferManager } from './transfer.js';
+import { getConfigDir, SettingsStore } from './settings.js';
+import { requestJson, TransferManager } from './transfer.js';
 
+/**
+ * Open the default browser without spawning a visible console window.
+ */
 function openBrowser(url) {
-  const cmd = process.platform === 'win32'
-    ? `start "" "${url}"`
+  const [cmd, args] = process.platform === 'win32'
+    ? ['rundll32.exe', ['url.dll,FileProtocolHandler', url]]
     : process.platform === 'darwin'
-      ? `open "${url}"`
-      : `xdg-open "${url}"`;
-  exec(cmd, () => {});
+      ? ['open', [url]]
+      : ['xdg-open', [url]];
+  const child = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true });
+  child.on('error', () => {});
+  child.unref();
+}
+
+/**
+ * Mirror console output into <configDir>/partab.log; the exe runs without a console window.
+ */
+function setupLogFile(configDir) {
+  try {
+    fs.mkdirSync(configDir, { recursive: true });
+    const stream = fs.createWriteStream(path.join(configDir, 'partab.log'), { flags: 'w' });
+    for (const level of ['log', 'warn', 'error']) {
+      const original = console[level].bind(console);
+      console[level] = (...args) => {
+        stream.write(`[${new Date().toISOString()}] ${level.toUpperCase()} ${format(...args)}\n`);
+        try {
+          original(...args);
+        } catch {
+          // No console attached.
+        }
+      };
+    }
+  } catch {
+    // Logging is best effort.
+  }
 }
 
 async function main() {
+  const configDir = getConfigDir();
   const config = loadConfig();
-  const firewallState = { ok: true };
+  const settings = new SettingsStore(configDir);
+  const localUrl = `http://localhost:${config.httpPort}`;
 
+  // Saved name (set from the UI) beats the hostname default; PARTAB_NAME still overrides both.
+  if (!process.env.PARTAB_NAME && settings.get('name')) {
+    config.displayName = settings.get('name');
+  }
+
+  // Already running (e.g. started at login)? Just bring up its UI instead of failing on the port.
+  const existing = await requestJson(`${localUrl}/api/info`, { timeoutMs: 1500 }).catch(() => null);
+  if (existing?.id) {
+    console.log('Partab is already running; opening its window.');
+    if (!config.noOpen) openBrowser(localUrl);
+    return;
+  }
+
+  // After the single-instance check, so a second launch can't truncate the running instance's log.
+  setupLogFile(configDir);
+  process.on('uncaughtException', (err) => {
+    console.error('Uncaught exception:', err);
+    process.exit(1);
+  });
+
+  // Run at Windows login: on by default for the exe, switchable from the UI.
+  if (isAutostartSupported()) {
+    const enabled = settings.get('autostart') !== false;
+    if (settings.get('autostart') === undefined) settings.update({ autostart: true });
+    await setAutostart(enabled);
+  }
+
+  const firewallState = { ok: true };
   if (process.platform === 'win32' && !config.noFirewall) {
     try {
       const fw = await ensureWindowsFirewall({
@@ -47,7 +111,18 @@ async function main() {
   const transfers = new TransferManager({ downloadDir: config.downloadDir });
   await transfers.init();
 
-  const server = createPartabServer({ config, discovery, transfers, firewallState });
+  let shuttingDown = false;
+  const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log('Shutting down.');
+    await discovery.stop().catch(() => {});
+    server.close(() => process.exit(0));
+    server.closeAllConnections?.();
+    setTimeout(() => process.exit(0), 2000).unref();
+  };
+
+  const server = createPartabServer({ config, discovery, transfers, firewallState, settings, onShutdown: shutdown });
 
   await new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -57,24 +132,19 @@ async function main() {
   await discovery.start();
 
   const lanIp = getPrimaryLanIp();
-  const localUrl = `http://localhost:${config.httpPort}`;
-  const lanUrl = `http://${lanIp}:${config.httpPort}`;
-
   console.log('');
   console.log('  🚀 Partab (پرتاب) is running!');
+  console.log(`  Name       : ${discovery.name} (${os.hostname()})`);
   console.log(`  Local UI   : ${localUrl}`);
-  console.log(`  LAN Address: ${lanUrl}`);
+  console.log(`  LAN Address: http://${lanIp}:${config.httpPort}`);
   console.log(`  Downloads  : ${config.downloadDir}`);
+  console.log(`  Settings   : ${configDir}`);
   console.log('');
 
   if (!config.noOpen) {
     openBrowser(localUrl);
   }
 
-  const shutdown = async () => {
-    await discovery.stop();
-    server.close(() => process.exit(0));
-  };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }

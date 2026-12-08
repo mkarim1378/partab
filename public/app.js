@@ -31,6 +31,13 @@ const el = {
   uploadStatusBanner: document.getElementById('uploadStatusBanner'),
   firewallBanner: document.getElementById('firewallBanner'),
   fixFirewallBtn: document.getElementById('fixFirewallBtn'),
+  autostartRow: document.getElementById('autostartRow'),
+  autostartToggle: document.getElementById('autostartToggle'),
+  installAppBtn: document.getElementById('installAppBtn'),
+  installBanner: document.getElementById('installBanner'),
+  installBannerBtn: document.getElementById('installBannerBtn'),
+  installDismissBtn: document.getElementById('installDismissBtn'),
+  quitBtn: document.getElementById('quitBtn'),
   incomingList: document.getElementById('incomingList'),
   outgoingList: document.getElementById('outgoingList'),
   sharesList: document.getElementById('sharesList'),
@@ -76,7 +83,9 @@ function renderHeader() {
   if (document.activeElement !== el.myNameInput) {
     el.myNameInput.value = state.self.name;
   }
-  el.myAddressBadge.textContent = `${state.self.ip}:${state.self.port}`;
+  el.myAddressBadge.textContent = `${state.self.hostname || ''} • ${state.self.ip}:${state.self.port}`;
+  el.autostartRow.classList.toggle('hidden', state.self.autostart === null || state.self.autostart === undefined);
+  el.autostartToggle.checked = Boolean(state.self.autostart);
   el.downloadDirText.textContent = `ذخیره‌سازی: ${state.transfers.downloadDir || ''}`;
   el.firewallBanner.classList.toggle('hidden', state.self.firewallOk !== false);
 }
@@ -107,6 +116,7 @@ function renderPeers() {
       <div class="peer-card ${peer.id === state.selectedPeerId ? 'selected' : ''}" data-peer-id="${escapeHtml(peer.id)}">
         <div>
           <div class="peer-name">💻 ${escapeHtml(peer.name)}</div>
+          ${peer.hostname && peer.hostname !== peer.name ? `<div class="peer-meta peer-host" dir="ltr">${escapeHtml(peer.hostname)}</div>` : ''}
           <div class="peer-meta" dir="ltr">${escapeHtml(peer.ip)}:${peer.port} • ${escapeHtml(peer.platform)}</div>
         </div>
         <span class="badge ${peer.id === state.selectedPeerId ? 'badge-ok' : ''}">
@@ -164,9 +174,13 @@ function statusBadge(status) {
     case 'completed':
       return '<span class="badge badge-ok">تکمیل شد</span>';
     case 'rejected':
+      return '<span class="badge badge-err">رد شد</span>';
     case 'failed':
+      return '<span class="badge badge-err">ناموفق</span>';
     case 'expired':
-      return `<span class="badge badge-err">${escapeHtml(status)}</span>`;
+      return '<span class="badge badge-err">منقضی شد</span>';
+    case 'canceled':
+      return '<span class="badge badge-err">لغو شد</span>';
     default:
       return `<span class="badge">${escapeHtml(status)}</span>`;
   }
@@ -214,6 +228,18 @@ function announceCompletedOffers() {
   }
 }
 
+/** "name (hostname) ip" label for the other side of a transfer. */
+function peerLabel(p) {
+  const name = p.name || p.ip;
+  const host = p.hostname && p.hostname !== name ? ` <span class="muted" dir="ltr">[${escapeHtml(p.hostname)}]</span>` : '';
+  return `${escapeHtml(name)}${host} <span class="muted" dir="ltr">(${escapeHtml(p.ip)})</span>`;
+}
+
+function canceledNote(item, selfRole) {
+  if (item.status !== 'canceled' || !item.canceledBy) return '';
+  return item.canceledBy === selfRole ? 'توسط شما لغو شد' : `توسط ${selfRole === 'receiver' ? 'فرستنده' : 'گیرنده'} لغو شد`;
+}
+
 function renderTransfers() {
   const incoming = state.transfers.incoming || [];
   if (incoming.length === 0) {
@@ -227,20 +253,22 @@ function renderTransfers() {
         return `
         <div class="transfer-card">
           <div class="transfer-top">
-            <strong>از: ${escapeHtml(offer.sender.name)} <span class="muted" dir="ltr">(${escapeHtml(offer.sender.ip)})</span></strong>
+            <strong>از: ${peerLabel(offer.sender)}</strong>
             ${statusBadge(offer.status)}
           </div>
           <div class="muted">${offer.files.length} فایل • ${formatBytes(offer.totalBytes)} — ${escapeHtml(preview + extra)}</div>
           <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
           <div class="transfer-top">
-            <span class="muted" dir="ltr">${pct}% • ${formatSpeed(offer.speedBps)}</span>
+            <span class="muted"><span dir="ltr">${pct}% • ${formatSpeed(offer.speedBps)}</span> ${canceledNote(offer, 'receiver')}${offer.error ? ' • ' + escapeHtml(offer.error) : ''}</span>
             ${
               offer.status === 'pending'
                 ? `<div class="card-actions">
                      <button class="btn btn-accent btn-sm" data-respond="${escapeHtml(offer.id)}" data-accept="1">تایید و دریافت</button>
                      <button class="btn btn-danger btn-sm" data-respond="${escapeHtml(offer.id)}" data-accept="0">رد</button>
                    </div>`
-                : ''
+                : offer.status === 'accepted' || offer.status === 'transferring'
+                  ? `<button class="btn btn-danger btn-sm" data-cancel-incoming="${escapeHtml(offer.id)}">لغو دریافت</button>`
+                  : ''
             }
           </div>
           ${renderReceivedFiles(offer)}
@@ -259,12 +287,19 @@ function renderTransfers() {
         return `
         <div class="transfer-card">
           <div class="transfer-top">
-            <strong>به: <span dir="ltr">${escapeHtml(tr.peer.ip)}:${tr.peer.port}</span></strong>
+            <strong>به: ${peerLabel(tr.peer)}</strong>
             ${statusBadge(tr.status)}
           </div>
           <div class="muted">${tr.files.length} فایل • ${formatBytes(tr.totalBytes)}</div>
           <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
-          <div class="muted" dir="ltr">${pct}% • ${formatSpeed(tr.speedBps)} ${tr.error ? '• ' + escapeHtml(tr.error) : ''}</div>
+          <div class="transfer-top">
+            <span class="muted"><span dir="ltr">${pct}% • ${formatSpeed(tr.speedBps)}</span> ${canceledNote(tr, 'sender')}${tr.error && tr.status !== 'canceled' ? ' • ' + escapeHtml(tr.error) : ''}</span>
+            ${
+              tr.status === 'waiting_accept' || tr.status === 'transferring'
+                ? `<button class="btn btn-danger btn-sm" data-cancel-outgoing="${escapeHtml(tr.id)}">لغو ارسال</button>`
+                : ''
+            }
+          </div>
         </div>`;
       })
       .join('');
@@ -331,9 +366,14 @@ async function readEntryRecursively(entry, prefix = '') {
   return [];
 }
 
+// The send in progress, so a cancel (local or from the receiver) can abort the browser upload.
+let activeSend = null;
+
 function uploadBlob(url, blob) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    if (activeSend) activeSend.xhr = xhr;
+    xhr.onabort = () => reject(new Error('canceled'));
     xhr.open('POST', url, true);
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
@@ -369,17 +409,32 @@ async function sendQueueToSelectedPeer() {
     });
     const offerData = await offerRes.json();
     if (!offerRes.ok) throw new Error(offerData.error || 'خطا در ارسال درخواست');
+    activeSend = {
+      transferId: offerData.transferId,
+      canceled: false,
+      xhr: null,
+      abort() {
+        this.canceled = true;
+        this.xhr?.abort();
+      },
+    };
 
     showBanner(`منتظر تایید ${peer.name}...`);
     const waitUrl = `/api/peers/wait-offer?peerIp=${encodeURIComponent(peer.ip)}&peerPort=${peer.port}&offerId=${encodeURIComponent(offerData.offerId)}&transferId=${encodeURIComponent(offerData.transferId)}`;
     const waitRes = await fetch(waitUrl);
     const waitData = await waitRes.json();
     if (waitData.status !== 'accepted') {
-      showBanner(`درخواست توسط گیرنده رد شد یا منقضی شد (${waitData.status}).`);
+      const msg = {
+        rejected: 'درخواست توسط گیرنده رد شد.',
+        canceled: 'ارسال لغو شد.',
+        expired: 'گیرنده در زمان مقرر پاسخ نداد.',
+      }[waitData.status] || `ارسال انجام نشد (${waitData.status}).`;
+      showBanner(msg);
       return;
     }
 
     for (let i = 0; i < state.queuedFiles.length; i++) {
+      if (activeSend.canceled) throw new Error('canceled');
       const item = state.queuedFiles[i];
       showBanner(`در حال پرتاب فایل ${i + 1} از ${state.queuedFiles.length}: ${item.relativePath}`);
       const uploadUrl = `/api/peers/proxy-upload?peerIp=${encodeURIComponent(peer.ip)}&peerPort=${peer.port}&offerId=${encodeURIComponent(offerData.offerId)}&transferId=${encodeURIComponent(offerData.transferId)}&fileIndex=${i}`;
@@ -390,8 +445,14 @@ async function sendQueueToSelectedPeer() {
     state.queuedFiles = [];
     renderQueue();
   } catch (err) {
-    showBanner(`خطا: ${err.message}`);
+    const tr = activeSend && (state.transfers.outgoing || []).find((t) => t.id === activeSend.transferId);
+    if (activeSend?.canceled || tr?.status === 'canceled') {
+      showBanner(tr?.canceledBy === 'receiver' ? 'گیرنده دریافت را لغو کرد.' : 'ارسال لغو شد.');
+    } else {
+      showBanner(`خطا: ${err.message}`);
+    }
   } finally {
+    activeSend = null;
     el.createShareBtn.disabled = false;
     renderPeers();
   }
@@ -527,6 +588,16 @@ function bindEvents() {
       });
       return;
     }
+    const cancelBtn = e.target.closest('[data-cancel-incoming]');
+    if (cancelBtn) {
+      cancelBtn.disabled = true;
+      await fetch(`/api/offers/${encodeURIComponent(cancelBtn.dataset.cancelIncoming)}/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      return;
+    }
     const revealBtn = e.target.closest('[data-reveal]');
     if (revealBtn) {
       const res = await fetch(revealBtn.dataset.reveal, { method: 'POST' });
@@ -535,6 +606,47 @@ function bindEvents() {
         showBanner(`باز کردن پوشه ممکن نشد: ${data.error || res.status}`);
       }
     }
+  });
+
+  el.outgoingList.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-cancel-outgoing]');
+    if (!btn) return;
+    btn.disabled = true;
+    const id = btn.dataset.cancelOutgoing;
+    // Server tells the receiver before the stream is cut; the SSE update then aborts the browser upload.
+    await fetch(`/api/transfers/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+    if (activeSend && activeSend.transferId === id) activeSend.abort();
+  });
+
+  el.autostartToggle.addEventListener('change', async () => {
+    await fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ autostart: el.autostartToggle.checked }),
+    });
+  });
+
+  el.quitBtn.addEventListener('click', async () => {
+    if (!confirm('پرتاب بسته شود؟ تا اجرای دوباره، فایلی دریافت نمی‌کنید.')) return;
+    await fetch('/api/shutdown', { method: 'POST' }).catch(() => {});
+    quitting = true;
+    document.body.innerHTML = '<div class="closed-screen"><h2>پرتاب بسته شد</h2><p class="muted">برای اجرای دوباره، partab.exe را باز کنید.</p></div>';
+  });
+
+  const promptInstall = async () => {
+    if (!deferredInstall) return;
+    deferredInstall.prompt();
+    await deferredInstall.userChoice.catch(() => null);
+    deferredInstall = null;
+    updateInstallUi();
+  };
+  el.installAppBtn.addEventListener('click', promptInstall);
+  el.installBannerBtn.addEventListener('click', promptInstall);
+  el.installDismissBtn.addEventListener('click', () => {
+    try {
+      localStorage.setItem('partab.installDismissed', '1');
+    } catch {}
+    updateInstallUi();
   });
 
   el.sendPeerBtn.addEventListener('click', sendQueueToSelectedPeer);
@@ -567,8 +679,41 @@ function connectEvents() {
     renderPeers();
     renderTransfers();
     announceCompletedOffers();
+    if (activeSend && !activeSend.canceled) {
+      const tr = (state.transfers.outgoing || []).find((t) => t.id === activeSend.transferId);
+      if (tr?.status === 'canceled') activeSend.abort();
+    }
   });
 }
+
+let quitting = false;
+let deferredInstall = null;
+
+function isInstalled() {
+  return window.matchMedia('(display-mode: standalone)').matches;
+}
+
+function updateInstallUi() {
+  let dismissed = false;
+  try {
+    dismissed = localStorage.getItem('partab.installDismissed') === '1';
+  } catch {}
+  const canInstall = Boolean(deferredInstall) && !isInstalled();
+  el.installAppBtn.classList.toggle('hidden', !canInstall);
+  el.installBanner.classList.toggle('hidden', !canInstall || dismissed);
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstall = e;
+  updateInstallUi();
+});
+
+window.addEventListener('appinstalled', () => {
+  deferredInstall = null;
+  updateInstallUi();
+  showBanner('اپ پرتاب نصب شد ✓ از این به بعد از منوی استارت یا دسکتاپ بازش کنید.');
+});
 
 bindEvents();
 connectEvents();

@@ -64,6 +64,7 @@ export class PeerDiscovery extends EventEmitter {
       type: 'partab:hello',
       id: this.id,
       name: this.name,
+      hostname: os.hostname(),
       ip: getPrimaryLanIp(),
       port: this.httpPort,
       platform: process.platform,
@@ -80,11 +81,12 @@ export class PeerDiscovery extends EventEmitter {
   /**
    * Register or refresh a peer manually (useful across VLANs or restricted broadcast).
    */
-  upsertManualPeer({ id, name, ip, port, platform = 'unknown' }) {
+  upsertManualPeer({ id, name, hostname = '', ip, port, platform = 'unknown' }) {
     const peerId = id || `manual-${ip}:${port}`;
     this.peers.set(peerId, {
       id: peerId,
       name: name || ip,
+      hostname,
       ip,
       port: Number(port),
       platform,
@@ -160,6 +162,7 @@ export class PeerDiscovery extends EventEmitter {
     const peer = {
       id: msg.id,
       name: String(msg.name || rinfo.address).slice(0, 64),
+      hostname: String(msg.hostname || '').slice(0, 64),
       ip: rinfo.address || msg.ip,
       port: Number(msg.port),
       platform: String(msg.platform || 'unknown'),

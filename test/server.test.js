@@ -144,3 +144,161 @@ test('isLocalRequest allows only this machine', () => {
   assert.equal(isLocalRequest('', own), false);
   assert.equal(isLocalRequest(undefined, own), false);
 });
+
+async function offerAndAccept(instA, instB, files, { accept = true } = {}) {
+  const offerRes = await fetch(`http://127.0.0.1:${instA.port}/api/peers/send-offer`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ peerIp: '127.0.0.1', peerPort: instB.port, files }),
+  });
+  const offer = await offerRes.json();
+  const wait = fetch(
+    `http://127.0.0.1:${instA.port}/api/peers/wait-offer?peerIp=127.0.0.1&peerPort=${instB.port}&offerId=${offer.offerId}&transferId=${offer.transferId}`
+  ).then((r) => r.json());
+  if (accept) {
+    await fetch(`http://127.0.0.1:${instB.port}/api/offers/${offer.offerId}/respond`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accepted: true }),
+    });
+  }
+  return { offer, wait };
+}
+
+test('receiver can cancel mid-transfer; sender sees it and the partial file is removed', async () => {
+  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'partab-cancel-'));
+  const instA = await startTestInstance('Sender', path.join(tmpRoot, 'a'));
+  const instB = await startTestInstance('Receiver', path.join(tmpRoot, 'b'));
+  try {
+    const size = 8 * 1024 * 1024;
+    const { offer, wait } = await offerAndAccept(instA, instB, [{ name: 'big.bin', relativePath: 'big.bin', size }]);
+    assert.equal((await wait).status, 'accepted');
+
+    // Receiver name comes back to the sender.
+    assert.equal(instA.transfers.outgoingTransfers.get(offer.transferId).peer.name, 'Receiver');
+    assert.equal(instB.transfers.incomingOffers.get(offer.offerId).sender.name, 'Sender');
+
+    // Slow upload: one chunk now, the rest never arrives before the cancel.
+    let pushMore;
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(64 * 1024));
+        pushMore = () => controller.close();
+      },
+    });
+    const upload = fetch(
+      `http://127.0.0.1:${instA.port}/api/peers/proxy-upload?peerIp=127.0.0.1&peerPort=${instB.port}&offerId=${offer.offerId}&transferId=${offer.transferId}&fileIndex=0`,
+      { method: 'POST', body, duplex: 'half', headers: { 'Content-Length': String(size) } }
+    ).catch((err) => ({ status: 'network-error', err }));
+
+    // Wait until the receiver is actually writing.
+    for (let i = 0; i < 50 && instB.transfers.incomingOffers.get(offer.offerId).status !== 'transferring'; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.equal(instB.transfers.incomingOffers.get(offer.offerId).status, 'transferring');
+
+    const cancelRes = await fetch(`http://127.0.0.1:${instB.port}/api/offers/${offer.offerId}/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(cancelRes.status, 200);
+    const upRes = await upload;
+    pushMore();
+    assert.notEqual(upRes.status, 200);
+
+    const incoming = instB.transfers.incomingOffers.get(offer.offerId);
+    assert.equal(incoming.status, 'canceled');
+    assert.equal(incoming.canceledBy, 'receiver');
+    const outgoing = instA.transfers.outgoingTransfers.get(offer.transferId);
+    assert.equal(outgoing.status, 'canceled');
+    assert.equal(outgoing.canceledBy, 'receiver');
+
+    await new Promise((r) => setTimeout(r, 100));
+    await assert.rejects(fsp.stat(path.join(tmpRoot, 'b', 'big.bin')));
+  } finally {
+    await instA.stop();
+    await instB.stop();
+    await fsp.rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('sender can cancel mid-transfer; receiver sees it and the partial file is removed', async () => {
+  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'partab-cancel3-'));
+  const instA = await startTestInstance('Sender', path.join(tmpRoot, 'a'));
+  const instB = await startTestInstance('Receiver', path.join(tmpRoot, 'b'));
+  try {
+    const size = 8 * 1024 * 1024;
+    const { offer, wait } = await offerAndAccept(instA, instB, [{ name: 'big.bin', relativePath: 'big.bin', size }]);
+    assert.equal((await wait).status, 'accepted');
+
+    // Receiver name comes back to the sender.
+    assert.equal(instA.transfers.outgoingTransfers.get(offer.transferId).peer.name, 'Receiver');
+    assert.equal(instB.transfers.incomingOffers.get(offer.offerId).sender.name, 'Sender');
+
+    // Slow upload: one chunk now, the rest never arrives before the cancel.
+    let pushMore;
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(64 * 1024));
+        pushMore = () => controller.close();
+      },
+    });
+    const upload = fetch(
+      `http://127.0.0.1:${instA.port}/api/peers/proxy-upload?peerIp=127.0.0.1&peerPort=${instB.port}&offerId=${offer.offerId}&transferId=${offer.transferId}&fileIndex=0`,
+      { method: 'POST', body, duplex: 'half', headers: { 'Content-Length': String(size) } }
+    ).catch((err) => ({ status: 'network-error', err }));
+
+    // Wait until the receiver is actually writing.
+    for (let i = 0; i < 50 && instB.transfers.incomingOffers.get(offer.offerId).status !== 'transferring'; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.equal(instB.transfers.incomingOffers.get(offer.offerId).status, 'transferring');
+
+    const cancelRes = await fetch(`http://127.0.0.1:${instA.port}/api/transfers/${offer.transferId}/cancel`, { method: 'POST' });
+    assert.equal(cancelRes.status, 200);
+    const upRes = await upload;
+    pushMore();
+    assert.notEqual(upRes.status, 200);
+
+    const incoming = instB.transfers.incomingOffers.get(offer.offerId);
+    assert.equal(incoming.status, 'canceled');
+    assert.equal(incoming.canceledBy, 'sender');
+    const outgoing = instA.transfers.outgoingTransfers.get(offer.transferId);
+    assert.equal(outgoing.status, 'canceled');
+    assert.equal(outgoing.canceledBy, 'sender');
+
+    await new Promise((r) => setTimeout(r, 100));
+    await assert.rejects(fsp.stat(path.join(tmpRoot, 'b', 'big.bin')));
+  } finally {
+    await instA.stop();
+    await instB.stop();
+    await fsp.rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('sender can cancel while waiting for acceptance', async () => {
+  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'partab-cancel2-'));
+  const instA = await startTestInstance('Sender', path.join(tmpRoot, 'a'));
+  const instB = await startTestInstance('Receiver', path.join(tmpRoot, 'b'));
+  try {
+    const { offer, wait } = await offerAndAccept(instA, instB, [{ name: 'x.txt', relativePath: 'x.txt', size: 3 }], {
+      accept: false,
+    });
+    const res = await fetch(`http://127.0.0.1:${instA.port}/api/transfers/${offer.transferId}/cancel`, { method: 'POST' });
+    assert.equal(res.status, 200);
+    assert.equal((await wait).status, 'canceled');
+    assert.equal(instA.transfers.outgoingTransfers.get(offer.transferId).canceledBy, 'sender');
+    const incoming = instB.transfers.incomingOffers.get(offer.offerId);
+    assert.equal(incoming.status, 'canceled');
+    assert.equal(incoming.canceledBy, 'sender');
+
+    // A canceled offer can no longer be accepted or uploaded to.
+    const up = await fetch(`http://127.0.0.1:${instB.port}/api/upload/${offer.offerId}/0`, { method: 'POST', body: 'abc' });
+    assert.equal(up.status, 500);
+  } finally {
+    await instA.stop();
+    await instB.stop();
+    await fsp.rm(tmpRoot, { recursive: true, force: true });
+  }
+});

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>پرتاب — اجرا نشده</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <div class="panel offline-panel">
+      <img src="/icons/icon-192.png" alt="" width="72" height="72" />
+      <h2>پرتاب در حال اجرا نیست</h2>
+      <p class="muted">فایل <span dir="ltr">partab.exe</span> را یک بار اجرا کنید؛ این صفحه خودکار وصل می‌شود.</p>
+      <p class="muted">برای اینکه دیگر لازم نباشد، در برنامه گزینه «اجرای خودکار با ویندوز» را روشن نگه دارید.</p>
+    </div>
+  </div>
+  <script>
+    setInterval(() => {
+      fetch('/api/info', { cache: 'no-store' }).then((r) => r.ok && location.replace('/')).catch(() => {});
+    }, 2000);
+  </script>
+</body>
+</html>

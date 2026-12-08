@@ -4,6 +4,11 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>پرتاب (Partab) — انتقال فایل شبکه داخلی</title>
+  <meta name="theme-color" content="#0b1120" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+  <link rel="preload" href="/fonts/Vazirmatn-wght.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -19,7 +24,7 @@
 
       <div class="identity-card">
         <div class="identity-row">
-          <label for="myNameInput">نام شما:</label>
+          <label for="myNameInput">نام سیستم شما:</label>
           <input id="myNameInput" type="text" maxlength="64" />
           <button id="saveNameBtn" class="btn btn-ghost" type="button">ذخیره</button>
         </div>
@@ -27,8 +32,24 @@
           <span id="myAddressBadge" class="badge badge-info" dir="ltr">...</span>
           <span id="downloadDirText" class="muted" dir="ltr">...</span>
         </div>
+        <div class="identity-meta">
+          <label id="autostartRow" class="switch-row hidden">
+            <input id="autostartToggle" type="checkbox" />
+            <span>اجرای خودکار با ویندوز</span>
+          </label>
+          <button id="installAppBtn" class="btn btn-primary btn-sm hidden" type="button">نصب اپ پرتاب</button>
+          <button id="quitBtn" class="btn btn-ghost btn-sm" type="button">خروج از پرتاب</button>
+        </div>
       </div>
     </header>
+
+    <div id="installBanner" class="install-banner hidden">
+      <span>📌 پرتاب را به‌صورت اپ نصب کنید تا از منوی استارت یا دسکتاپ مستقیم باز شود.</span>
+      <div class="card-actions">
+        <button id="installBannerBtn" class="btn btn-primary btn-sm" type="button">نصب اپ</button>
+        <button id="installDismissBtn" class="btn btn-ghost btn-sm" type="button">بعداً</button>
+      </div>
+    </div>
 
     <div id="firewallBanner" class="firewall-banner hidden">
       <span>⚠️ فایروال ویندوز هنوز دسترسی ورودی پرتاب را باز نکرده است (ممکن است هم‌تیمی‌ها شما را نبینند).</span>
@@ -105,5 +126,10 @@
   </div>
 
   <script src="/app.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+  </script>
 </body>
 </html>
