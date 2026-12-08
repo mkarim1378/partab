@@ -1,0 +1,75 @@
+import dgram from 'node:dgram';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { PeerDiscovery } from '../src/discovery.js';
+import { computeBroadcast, getLocalLanInterfaces } from '../src/network.js';
+
+test('computeBroadcast calculates directed broadcast correctly', () => {
+  assert.equal(computeBroadcast('172.20.20.26', '255.255.255.0'), '172.20.20.255');
+  assert.equal(computeBroadcast('10.0.1.5', '255.255.0.0'), '10.0.255.255');
+});
+
+test('getLocalLanInterfaces prioritizes physical Ethernet over virtual/VPN adapters', () => {
+  const mockIfaces = {
+    'OpenVPN Connect DCO Adapter': [
+      { family: 'IPv4', internal: false, address: '10.8.0.2', netmask: '255.255.255.0', mac: '00:ff:00:00:00:01' },
+    ],
+    Ethernet: [
+      { family: 'IPv4', internal: false, address: '172.20.20.26', netmask: '255.255.255.0', mac: '34:5a:60:3c:e0:b2' },
+    ],
+    Loopback: [
+      { family: 'IPv4', internal: true, address: '127.0.0.1', netmask: '255.0.0.0', mac: '00:00:00:00:00:00' },
+    ],
+  };
+
+  const ranked = getLocalLanInterfaces(mockIfaces);
+  assert.equal(ranked.length, 2);
+  assert.equal(ranked[0].name, 'Ethernet');
+  assert.equal(ranked[0].broadcast, '172.20.20.255');
+});
+
+test('PeerDiscovery discovers peers and removes them on bye', async () => {
+  const port = 49234;
+  const peerA = new PeerDiscovery({
+    id: 'peer-a',
+    name: 'Alpha',
+    httpPort: 49235,
+    discoveryPort: port,
+    heartbeatMs: 60000,
+    peerTtlMs: 5000,
+    bindAddress: '127.0.0.1',
+  });
+  const sender = dgram.createSocket('udp4');
+
+  const sendPacket = (obj) =>
+    new Promise((resolve) => {
+      const buf = Buffer.from(JSON.stringify(obj));
+      sender.send(buf, 0, buf.length, port, '127.0.0.1', resolve);
+    });
+
+  try {
+    await peerA.start();
+
+    await sendPacket({
+      type: 'partab:hello',
+      id: 'peer-b',
+      name: 'Beta',
+      ip: '127.0.0.1',
+      port: 49236,
+      platform: 'win32',
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const discovered = peerA.getPeers();
+    assert.equal(discovered.length, 1);
+    assert.equal(discovered[0].name, 'Beta');
+    assert.equal(discovered[0].port, 49236);
+
+    await sendPacket({ type: 'partab:bye', id: 'peer-b' });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(peerA.getPeers().length, 0);
+  } finally {
+    sender.close();
+    await peerA.stop();
+  }
+});
