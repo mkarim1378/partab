@@ -1,6 +1,7 @@
 import { exec } from 'node:child_process';
 import { loadConfig } from './config.js';
 import { PeerDiscovery } from './discovery.js';
+import { ensureWindowsFirewall } from './firewall.js';
 import { getPrimaryLanIp } from './network.js';
 import { createPartabServer } from './server.js';
 import { TransferManager } from './transfer.js';
@@ -16,6 +17,26 @@ function openBrowser(url) {
 
 async function main() {
   const config = loadConfig();
+  const firewallState = { ok: true };
+
+  if (process.platform === 'win32' && !config.noFirewall) {
+    try {
+      const fw = await ensureWindowsFirewall({
+        discoveryPort: config.discoveryPort,
+        httpPort: config.httpPort,
+      });
+      firewallState.ok = fw.ok;
+      if (fw.configuredNow) {
+        console.log('  [OK] Windows Firewall ports opened automatically.');
+      } else if (!fw.ok) {
+        console.warn('  [!] Windows Firewall rules were not added. You can enable them from the web UI.');
+      }
+    } catch (err) {
+      firewallState.ok = false;
+      console.warn('  [!] Could not configure Windows Firewall automatically:', err.message);
+    }
+  }
+
   const discovery = new PeerDiscovery({
     name: config.displayName,
     httpPort: config.httpPort,
@@ -26,7 +47,7 @@ async function main() {
   const transfers = new TransferManager({ downloadDir: config.downloadDir });
   await transfers.init();
 
-  const server = createPartabServer({ config, discovery, transfers });
+  const server = createPartabServer({ config, discovery, transfers, firewallState });
 
   await new Promise((resolve, reject) => {
     server.once('error', reject);

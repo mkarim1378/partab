@@ -29,6 +29,8 @@ const el = {
   sendPeerBtn: document.getElementById('sendPeerBtn'),
   createShareBtn: document.getElementById('createShareBtn'),
   uploadStatusBanner: document.getElementById('uploadStatusBanner'),
+  firewallBanner: document.getElementById('firewallBanner'),
+  fixFirewallBtn: document.getElementById('fixFirewallBtn'),
   incomingList: document.getElementById('incomingList'),
   outgoingList: document.getElementById('outgoingList'),
   sharesList: document.getElementById('sharesList'),
@@ -76,6 +78,7 @@ function renderHeader() {
   }
   el.myAddressBadge.textContent = `${state.self.ip}:${state.self.port}`;
   el.downloadDirText.textContent = `ذخیره‌سازی: ${state.transfers.downloadDir || ''}`;
+  el.firewallBanner.classList.toggle('hidden', state.self.firewallOk !== false);
 }
 
 function renderPeers() {
@@ -483,6 +486,21 @@ function bindEvents() {
 
   el.sendPeerBtn.addEventListener('click', sendQueueToSelectedPeer);
   el.createShareBtn.addEventListener('click', createShareFromQueue);
+
+  el.fixFirewallBtn.addEventListener('click', async () => {
+    el.fixFirewallBtn.disabled = true;
+    try {
+      const res = await fetch('/api/firewall/fix', { method: 'POST' });
+      const data = await res.json();
+      if (data.ok) {
+        showBanner('فایروال ویندوز با موفقیت تنظیم شد ✓');
+      } else {
+        showBanner('دسترسی ادمین تایید نشد؛ لطفاً پنجره UAC ویندوز را تایید کنید.');
+      }
+    } finally {
+      el.fixFirewallBtn.disabled = false;
+    }
+  });
 }
 
 function connectEvents() {

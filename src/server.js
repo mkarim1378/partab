@@ -4,6 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import sea from 'node:sea';
 import { fileURLToPath } from 'node:url';
+import { ensureWindowsFirewall } from './firewall.js';
 import { getLocalLanInterfaces, getPrimaryLanIp } from './network.js';
 import { requestJson } from './transfer.js';
 
@@ -74,7 +75,7 @@ function formatBytes(bytes) {
 /**
  * Create the Partab HTTP server handling UI, P2P streaming, SSE, and share links.
  */
-export function createPartabServer({ config, discovery, transfers }) {
+export function createPartabServer({ config, discovery, transfers, firewallState = { ok: true } }) {
   const sseClients = new Set();
 
   const buildState = () => ({
@@ -84,6 +85,7 @@ export function createPartabServer({ config, discovery, transfers }) {
       ip: getPrimaryLanIp(),
       port: config.httpPort,
       platform: process.platform,
+      firewallOk: firewallState.ok !== false,
       interfaces: getLocalLanInterfaces(),
     },
     peers: discovery.getPeers(),
@@ -160,6 +162,17 @@ export function createPartabServer({ config, discovery, transfers }) {
           broadcastState();
         }
         sendJson(res, 200, { ok: true, name: discovery.name });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/firewall/fix') {
+        const fw = await ensureWindowsFirewall({
+          discoveryPort: config.discoveryPort,
+          httpPort: config.httpPort,
+        });
+        firewallState.ok = fw.ok;
+        broadcastState();
+        sendJson(res, 200, { ok: fw.ok });
         return;
       }
 
