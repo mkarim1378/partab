@@ -6,9 +6,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { PeerDiscovery } from '../src/discovery.js';
 import { createPartabServer, isLocalRequest } from '../src/server.js';
+import { SettingsStore } from '../src/settings.js';
 import { TransferManager } from '../src/transfer.js';
 
-async function startTestInstance(name, downloadDir) {
+async function startTestInstance(name, downloadDir, { settings = null } = {}) {
   const discovery = new PeerDiscovery({
     name,
     httpPort: 0,
@@ -21,7 +22,7 @@ async function startTestInstance(name, downloadDir) {
   await transfers.init();
 
   const config = { httpPort: 0, discoveryPort: 0, displayName: name, downloadDir };
-  const server = createPartabServer({ config, discovery, transfers });
+  const server = createPartabServer({ config, discovery, transfers, settings });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   config.httpPort = port;
@@ -42,20 +43,21 @@ test('Partab server serves UI, proxies P2P offer/upload, and serves/cleans share
   const instB = await startTestInstance('NodeB', path.join(tmpRoot, 'b'));
 
   try {
-    // 1. UI serves properly
+    // 1. UI serves properly without manual IP form
     const uiRes = await fetch(`http://127.0.0.1:${instA.port}/`);
     assert.equal(uiRes.status, 200);
     const html = await uiRes.text();
     assert.match(html, /پرتاب/);
+    assert.doesNotMatch(html, /manualPeerForm|manualIpInput/);
+    assert.match(html, /nameModal/);
 
-    // 2. Manual peer add
+    // 2. Manual peer endpoint is removed
     const manualRes = await fetch(`http://127.0.0.1:${instA.port}/api/peers/manual`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ip: '127.0.0.1', port: instB.port }),
     });
-    assert.equal(manualRes.status, 200);
-    assert.equal(instA.discovery.getPeers().length, 1);
+    assert.equal(manualRes.status, 404);
 
     // 3. Proxy offer + accept + proxy upload
     const payload = crypto.randomBytes(256 * 1024);
@@ -299,6 +301,42 @@ test('sender can cancel while waiting for acceptance', async () => {
   } finally {
     await instA.stop();
     await instB.stop();
+    await fsp.rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('needsName is true until a valid name is saved via /api/settings', async () => {
+  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'partab-name-'));
+  const settings = new SettingsStore(path.join(tmpRoot, 'cfg'));
+  const inst = await startTestInstance('DefaultHost', path.join(tmpRoot, 'dl'), { settings });
+  const prevEnv = process.env.PARTAB_NAME;
+  delete process.env.PARTAB_NAME;
+
+  try {
+    const initialState = await fetch(`http://127.0.0.1:${inst.port}/api/state`).then((r) => r.json());
+    assert.equal(initialState.self.needsName, true);
+
+    const badRes = await fetch(`http://127.0.0.1:${inst.port}/api/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '   ' }),
+    });
+    assert.equal(badRes.status, 400);
+
+    const okRes = await fetch(`http://127.0.0.1:${inst.port}/api/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'سیستم سارا' }),
+    });
+    assert.equal(okRes.status, 200);
+
+    const nextState = await fetch(`http://127.0.0.1:${inst.port}/api/state`).then((r) => r.json());
+    assert.equal(nextState.self.needsName, false);
+    assert.equal(nextState.self.name, 'سیستم سارا');
+    assert.equal(settings.get('name'), 'سیستم سارا');
+  } finally {
+    if (prevEnv !== undefined) process.env.PARTAB_NAME = prevEnv;
+    await inst.stop();
     await fsp.rm(tmpRoot, { recursive: true, force: true });
   }
 });

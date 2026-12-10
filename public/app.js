@@ -7,15 +7,20 @@ const state = {
 };
 
 const el = {
-  myNameInput: document.getElementById('myNameInput'),
-  saveNameBtn: document.getElementById('saveNameBtn'),
+  nameChipBtn: document.getElementById('nameChipBtn'),
+  myNameDisplay: document.getElementById('myNameDisplay'),
+  settingsBtn: document.getElementById('settingsBtn'),
+  settingsPopover: document.getElementById('settingsPopover'),
   myAddressBadge: document.getElementById('myAddressBadge'),
   downloadDirText: document.getElementById('downloadDirText'),
+  autostartRow: document.getElementById('autostartRow'),
+  autostartToggle: document.getElementById('autostartToggle'),
+  installAppBtn: document.getElementById('installAppBtn'),
+  quitBtn: document.getElementById('quitBtn'),
+  firewallBanner: document.getElementById('firewallBanner'),
+  fixFirewallBtn: document.getElementById('fixFirewallBtn'),
   peerCountBadge: document.getElementById('peerCountBadge'),
   peersList: document.getElementById('peersList'),
-  manualPeerForm: document.getElementById('manualPeerForm'),
-  manualIpInput: document.getElementById('manualIpInput'),
-  manualPortInput: document.getElementById('manualPortInput'),
   selectedPeerLabel: document.getElementById('selectedPeerLabel'),
   dropzone: document.getElementById('dropzone'),
   pickFilesBtn: document.getElementById('pickFilesBtn'),
@@ -28,20 +33,24 @@ const el = {
   clearQueueBtn: document.getElementById('clearQueueBtn'),
   sendPeerBtn: document.getElementById('sendPeerBtn'),
   createShareBtn: document.getElementById('createShareBtn'),
-  uploadStatusBanner: document.getElementById('uploadStatusBanner'),
-  firewallBanner: document.getElementById('firewallBanner'),
-  fixFirewallBtn: document.getElementById('fixFirewallBtn'),
-  autostartRow: document.getElementById('autostartRow'),
-  autostartToggle: document.getElementById('autostartToggle'),
-  installAppBtn: document.getElementById('installAppBtn'),
-  installBanner: document.getElementById('installBanner'),
-  installBannerBtn: document.getElementById('installBannerBtn'),
-  installDismissBtn: document.getElementById('installDismissBtn'),
-  quitBtn: document.getElementById('quitBtn'),
+  transfersPanel: document.getElementById('transfersPanel'),
+  incomingSection: document.getElementById('incomingSection'),
   incomingList: document.getElementById('incomingList'),
+  outgoingSection: document.getElementById('outgoingSection'),
   outgoingList: document.getElementById('outgoingList'),
   sharesList: document.getElementById('sharesList'),
+  uploadStatusBanner: document.getElementById('uploadStatusBanner'),
+  nameModal: document.getElementById('nameModal'),
+  nameForm: document.getElementById('nameForm'),
+  nameModalTitle: document.getElementById('nameModalTitle'),
+  nameModalSubtitle: document.getElementById('nameModalSubtitle'),
+  nameModalInput: document.getElementById('nameModalInput'),
+  nameModalError: document.getElementById('nameModalError'),
+  nameModalCancelBtn: document.getElementById('nameModalCancelBtn'),
+  nameModalSubmitBtn: document.getElementById('nameModalSubmitBtn'),
 };
+
+const CHECK_ICON_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12" /></svg>`;
 
 function formatBytes(bytes) {
   if (!bytes) return '0 B';
@@ -65,29 +74,155 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
-function showBanner(msg) {
+let toastTimer = null;
+let toastHideTimer = null;
+
+function showBanner(msg, { sticky = false } = {}) {
+  clearTimeout(toastTimer);
+  clearTimeout(toastHideTimer);
   el.uploadStatusBanner.textContent = msg;
-  el.uploadStatusBanner.classList.remove('hidden');
+  el.uploadStatusBanner.classList.remove('hidden', 'is-hiding');
+  if (!sticky) {
+    toastTimer = setTimeout(() => hideBanner(), 4000);
+  }
 }
 
 function hideBanner() {
-  el.uploadStatusBanner.classList.add('hidden');
+  clearTimeout(toastTimer);
+  if (el.uploadStatusBanner.classList.contains('hidden')) return;
+  el.uploadStatusBanner.classList.add('is-hiding');
+  toastHideTimer = setTimeout(() => {
+    el.uploadStatusBanner.classList.add('hidden');
+    el.uploadStatusBanner.classList.remove('is-hiding');
+  }, 200);
 }
 
 function getSelectedPeer() {
   return state.peers.find((p) => p.id === state.selectedPeerId) || null;
 }
 
+// Name modal state
+let modalMode = null; // 'mandatory' | 'edit' | null
+let modalCloseTimer = null;
+
+function openNameModal({ mandatory = false } = {}) {
+  clearTimeout(modalCloseTimer);
+  modalMode = mandatory ? 'mandatory' : 'edit';
+  el.nameModal.classList.remove('hidden', 'is-closing');
+  document.body.classList.add('modal-open');
+
+  el.nameModalError.classList.add('hidden');
+  el.nameModalInput.closest('.modal-field').classList.remove('is-shaking');
+
+  if (mandatory) {
+    el.nameModalTitle.textContent = 'نام شما در پرتاب';
+    el.nameModalSubtitle.textContent = 'برای دیده شدن در شبکه داخلی، نام خود را وارد کنید.';
+    el.nameModalSubmitBtn.textContent = 'شروع استفاده';
+    el.nameModalCancelBtn.classList.add('hidden');
+    el.nameModalInput.value = '';
+  } else {
+    el.nameModalTitle.textContent = 'تغییر نام نمایشی';
+    el.nameModalSubtitle.textContent = 'این نام برای هم‌تیمی‌های شما در شبکه نمایش داده می‌شود.';
+    el.nameModalSubmitBtn.textContent = 'ذخیره نام';
+    el.nameModalCancelBtn.classList.remove('hidden');
+    el.nameModalInput.value = state.self?.name || '';
+  }
+
+  requestAnimationFrame(() => {
+    el.nameModalInput.focus();
+    if (!mandatory) el.nameModalInput.select();
+  });
+}
+
+function closeNameModal() {
+  if (modalMode === null) return;
+  modalMode = null;
+  el.nameModal.classList.add('is-closing');
+  document.body.classList.remove('modal-open');
+  modalCloseTimer = setTimeout(() => {
+    el.nameModal.classList.add('hidden');
+    el.nameModal.classList.remove('is-closing');
+  }, 210);
+}
+
+function triggerNameInputError() {
+  const field = el.nameModalInput.closest('.modal-field');
+  el.nameModalError.classList.remove('hidden');
+  field.classList.remove('is-shaking');
+  void field.offsetWidth; // restart shake animation
+  field.classList.add('is-shaking');
+  el.nameModalInput.focus();
+}
+
+function setSettingsOpen(open) {
+  el.settingsPopover.classList.toggle('hidden', !open);
+  el.settingsBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+/**
+ * Reconcile a keyed card list in place so SSE frames never retrigger entrance animations.
+ */
+function reconcileList(container, items, getKey, createEl, updateEl) {
+  const existingByKey = new Map();
+  for (const child of Array.from(container.children)) {
+    const key = child.dataset.key;
+    if (key && !child.classList.contains('card-leave')) {
+      existingByKey.set(key, child);
+    }
+  }
+
+  const nextKeys = new Set(items.map(getKey));
+
+  // Animate out removed cards
+  for (const [key, node] of existingByKey.entries()) {
+    if (!nextKeys.has(key)) {
+      node.classList.remove('card-enter');
+      node.classList.add('card-leave');
+      const removeNode = () => node.remove();
+      node.addEventListener('animationend', removeNode, { once: true });
+      setTimeout(removeNode, 240);
+      existingByKey.delete(key);
+    }
+  }
+
+  // Remove empty state placeholder if items now exist
+  if (items.length > 0) {
+    container.querySelectorAll('.empty-state').forEach((n) => n.remove());
+  }
+
+  let anchor = null;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    const key = getKey(item);
+    let node = existingByKey.get(key);
+    if (!node) {
+      node = createEl(item);
+      node.dataset.key = key;
+      node.classList.add('card-enter');
+    }
+    updateEl(node, item);
+    if (node.nextElementSibling !== anchor) {
+      container.insertBefore(node, anchor);
+    }
+    anchor = node;
+  }
+}
+
 function renderHeader() {
   if (!state.self) return;
-  if (document.activeElement !== el.myNameInput) {
-    el.myNameInput.value = state.self.name;
-  }
-  el.myAddressBadge.textContent = `${state.self.hostname || ''} • ${state.self.ip}:${state.self.port}`;
+  el.myNameDisplay.textContent = state.self.name || '...';
+  el.myAddressBadge.textContent = `${state.self.ip}:${state.self.port}`;
   el.autostartRow.classList.toggle('hidden', state.self.autostart === null || state.self.autostart === undefined);
   el.autostartToggle.checked = Boolean(state.self.autostart);
-  el.downloadDirText.textContent = `ذخیره‌سازی: ${state.transfers.downloadDir || ''}`;
+  el.downloadDirText.textContent = state.transfers.downloadDir || '';
   el.firewallBanner.classList.toggle('hidden', state.self.firewallOk !== false);
+
+  if (state.self.needsName && modalMode !== 'mandatory') {
+    setSettingsOpen(false);
+    openNameModal({ mandatory: true });
+  } else if (!state.self.needsName && modalMode === 'mandatory') {
+    closeNameModal();
+  }
 }
 
 function renderPeers() {
@@ -101,37 +236,48 @@ function renderPeers() {
   }
 
   const selected = getSelectedPeer();
-  el.selectedPeerLabel.textContent = selected ? `مقصد: ${selected.name} (${selected.ip})` : 'هم‌تیمی انتخاب نشده';
+  el.selectedPeerLabel.textContent = selected ? `مقصد: ${selected.name}` : 'هم‌تیمی انتخاب نشده';
   el.selectedPeerLabel.className = selected ? 'badge badge-ok' : 'badge badge-muted';
   el.sendPeerBtn.disabled = !selected || state.queuedFiles.length === 0;
 
   if (state.peers.length === 0) {
-    el.peersList.innerHTML = `<div class="empty-state">هنوز هم‌تیمی دیگری با «پرتاب» روی شبکه دیده نشده.<br>کافیه روی سیستم همکارتون هم برنامه رو باز کنید یا لینک شبکه داخلی بسازید.</div>`;
+    reconcileList(el.peersList, [], () => '', () => document.createElement('div'), () => {});
+    if (!el.peersList.querySelector('.empty-state')) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-state card-enter';
+      empty.innerHTML = 'هم‌تیمی آنلاینی روی شبکه پیدا نشد.<br>روی سیستم همکار هم «پرتاب» را باز کنید.';
+      el.peersList.appendChild(empty);
+    }
     return;
   }
 
-  el.peersList.innerHTML = state.peers
-    .map(
-      (peer) => `
-      <div class="peer-card ${peer.id === state.selectedPeerId ? 'selected' : ''}" data-peer-id="${escapeHtml(peer.id)}">
-        <div>
-          <div class="peer-name">💻 ${escapeHtml(peer.name)}</div>
-          ${peer.hostname && peer.hostname !== peer.name ? `<div class="peer-meta peer-host" dir="ltr">${escapeHtml(peer.hostname)}</div>` : ''}
-          <div class="peer-meta" dir="ltr">${escapeHtml(peer.ip)}:${peer.port} • ${escapeHtml(peer.platform)}</div>
+  reconcileList(
+    el.peersList,
+    state.peers,
+    (p) => p.id,
+    (peer) => {
+      const card = document.createElement('div');
+      card.className = 'peer-card';
+      card.dataset.peerId = peer.id;
+      card.innerHTML = `
+        <div class="peer-main">
+          <span class="status-dot" aria-hidden="true"></span>
+          <div class="peer-info">
+            <div class="peer-name"></div>
+            <div class="peer-meta" dir="ltr"></div>
+          </div>
         </div>
-        <span class="badge ${peer.id === state.selectedPeerId ? 'badge-ok' : ''}">
-          ${peer.id === state.selectedPeerId ? 'انتخاب‌شده' : 'انتخاب'}
-        </span>
-      </div>`
-    )
-    .join('');
-
-  el.peersList.querySelectorAll('.peer-card').forEach((card) => {
-    card.addEventListener('click', () => {
-      state.selectedPeerId = card.dataset.peerId;
-      renderPeers();
-    });
-  });
+        <span class="peer-check" aria-hidden="true">${CHECK_ICON_SVG}</span>`;
+      return card;
+    },
+    (card, peer) => {
+      const isSelected = peer.id === state.selectedPeerId;
+      card.dataset.peerId = peer.id;
+      card.classList.toggle('selected', isSelected);
+      card.querySelector('.peer-name').textContent = peer.name;
+      card.querySelector('.peer-meta').textContent = peer.ip;
+    }
+  );
 }
 
 function renderQueue() {
@@ -148,8 +294,8 @@ function renderQueue() {
   el.queueList.innerHTML = state.queuedFiles
     .slice(0, 50)
     .map(
-      (item) => `
-      <li>
+      (item, idx) => `
+      <li style="animation-delay:${Math.min(idx * 25, 220)}ms">
         <span dir="ltr">${escapeHtml(item.relativePath)}</span>
         <span class="muted" dir="ltr">${formatBytes(item.file.size)}</span>
       </li>`
@@ -195,8 +341,7 @@ function renderReceivedFiles(offer) {
       (f) => `
       <li class="received-file">
         <div>
-          <div dir="ltr">${escapeHtml(f.relativePath)} <span class="muted">(${formatBytes(f.size)})</span></div>
-          <div class="muted saved-path" dir="ltr">${escapeHtml(f.savedPath)}</div>
+          <div dir="ltr" title="${escapeHtml(f.savedPath)}">${escapeHtml(f.relativePath)} <span class="muted">(${formatBytes(f.size)})</span></div>
         </div>
         <div class="card-actions">
           <button class="btn btn-secondary btn-sm" data-reveal="${base}/${f.index}/reveal">نمایش در پوشه</button>
@@ -207,7 +352,6 @@ function renderReceivedFiles(offer) {
     .join('');
   return `
     <div class="received-box">
-      <div class="muted">✅ فایل‌ها در پوشه پرتاب ذخیره شدند. برای ذخیره یک کپی در مسیر دلخواه «ذخیره در…» را بزنید.</div>
       <ul class="received-list">${rows}</ul>
     </div>`;
 }
@@ -224,15 +368,13 @@ function announceCompletedOffers() {
   for (const offer of completed) {
     if (announcedOffers.has(offer.id)) continue;
     announcedOffers.add(offer.id);
-    showBanner(`دریافت ${offer.files.length} فایل از ${offer.sender.name} تکمیل شد ✓ — ذخیره در: ${state.transfers.downloadDir}`);
+    showBanner(`دریافت ${offer.files.length} فایل از ${offer.sender.name} تکمیل شد ✓`);
   }
 }
 
-/** "name (hostname) ip" label for the other side of a transfer. */
 function peerLabel(p) {
   const name = p.name || p.ip;
-  const host = p.hostname && p.hostname !== name ? ` <span class="muted" dir="ltr">[${escapeHtml(p.hostname)}]</span>` : '';
-  return `${escapeHtml(name)}${host} <span class="muted" dir="ltr">(${escapeHtml(p.ip)})</span>`;
+  return `${escapeHtml(name)} <span class="muted" dir="ltr">(${escapeHtml(p.ip)})</span>`;
 }
 
 function canceledNote(item, selfRole) {
@@ -240,102 +382,155 @@ function canceledNote(item, selfRole) {
   return item.canceledBy === selfRole ? 'توسط شما لغو شد' : `توسط ${selfRole === 'receiver' ? 'فرستنده' : 'گیرنده'} لغو شد`;
 }
 
+function updateTransferCardStatus(card, status, pct, metaHtml, actionsHtml, receivedHtml) {
+  const prevStatus = card.dataset.status;
+  card.dataset.status = status;
+
+  if (prevStatus && prevStatus !== 'completed' && status === 'completed') {
+    card.classList.remove('is-completed-flash');
+    void card.offsetWidth;
+    card.classList.add('is-completed-flash');
+  }
+
+  const badgeSlot = card.querySelector('.js-status-badge');
+  if (badgeSlot && badgeSlot.dataset.status !== status) {
+    badgeSlot.dataset.status = status;
+    badgeSlot.innerHTML = statusBadge(status);
+  }
+
+  const fill = card.querySelector('.progress-fill');
+  if (fill) {
+    fill.style.width = `${pct}%`;
+    fill.classList.toggle('is-active', status === 'accepted' || status === 'transferring');
+  }
+
+  const metaSlot = card.querySelector('.js-meta-text');
+  if (metaSlot) metaSlot.innerHTML = metaHtml;
+
+  const actionsSlot = card.querySelector('.js-actions');
+  if (actionsSlot && actionsSlot.dataset.stateKey !== `${status}:${actionsHtml.length}`) {
+    actionsSlot.dataset.stateKey = `${status}:${actionsHtml.length}`;
+    actionsSlot.innerHTML = actionsHtml;
+  }
+
+  const receivedSlot = card.querySelector('.js-received');
+  if (receivedSlot) {
+    const completedCount = receivedHtml.length;
+    if (receivedSlot.dataset.len !== String(completedCount)) {
+      receivedSlot.dataset.len = String(completedCount);
+      receivedSlot.innerHTML = receivedHtml;
+    }
+  }
+}
+
 function renderTransfers() {
   const incoming = state.transfers.incoming || [];
-  if (incoming.length === 0) {
-    el.incomingList.innerHTML = '<div class="empty-state">درخواست ورودی ندارید</div>';
-  } else {
-    el.incomingList.innerHTML = incoming
-      .map((offer) => {
-        const pct = offer.totalBytes > 0 ? Math.min(100, Math.round((offer.transferredBytes / offer.totalBytes) * 100)) : 0;
-        const preview = offer.files.slice(0, 3).map((f) => f.relativePath).join('، ');
-        const extra = offer.files.length > 3 ? ` و ${offer.files.length - 3} فایل دیگر` : '';
-        return `
-        <div class="transfer-card">
-          <div class="transfer-top">
-            <strong>از: ${peerLabel(offer.sender)}</strong>
-            ${statusBadge(offer.status)}
-          </div>
-          <div class="muted">${offer.files.length} فایل • ${formatBytes(offer.totalBytes)} — ${escapeHtml(preview + extra)}</div>
-          <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
-          <div class="transfer-top">
-            <span class="muted"><span dir="ltr">${pct}% • ${formatSpeed(offer.speedBps)}</span> ${canceledNote(offer, 'receiver')}${offer.error ? ' • ' + escapeHtml(offer.error) : ''}</span>
-            ${
-              offer.status === 'pending'
-                ? `<div class="card-actions">
-                     <button class="btn btn-accent btn-sm" data-respond="${escapeHtml(offer.id)}" data-accept="1">تایید و دریافت</button>
-                     <button class="btn btn-danger btn-sm" data-respond="${escapeHtml(offer.id)}" data-accept="0">رد</button>
-                   </div>`
-                : offer.status === 'accepted' || offer.status === 'transferring'
-                  ? `<button class="btn btn-danger btn-sm" data-cancel-incoming="${escapeHtml(offer.id)}">لغو دریافت</button>`
-                  : ''
-            }
-          </div>
-          ${renderReceivedFiles(offer)}
-        </div>`;
-      })
-      .join('');
-  }
-
   const outgoing = state.transfers.outgoing || [];
-  if (outgoing.length === 0) {
-    el.outgoingList.innerHTML = '<div class="empty-state">هنوز ارسالی انجام نشده</div>';
-  } else {
-    el.outgoingList.innerHTML = outgoing
-      .map((tr) => {
-        const pct = tr.totalBytes > 0 ? Math.min(100, Math.round((tr.transferredBytes / tr.totalBytes) * 100)) : 0;
-        return `
-        <div class="transfer-card">
-          <div class="transfer-top">
-            <strong>به: ${peerLabel(tr.peer)}</strong>
-            ${statusBadge(tr.status)}
-          </div>
-          <div class="muted">${tr.files.length} فایل • ${formatBytes(tr.totalBytes)}</div>
-          <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
-          <div class="transfer-top">
-            <span class="muted"><span dir="ltr">${pct}% • ${formatSpeed(tr.speedBps)}</span> ${canceledNote(tr, 'sender')}${tr.error && tr.status !== 'canceled' ? ' • ' + escapeHtml(tr.error) : ''}</span>
-            ${
-              tr.status === 'waiting_accept' || tr.status === 'transferring'
-                ? `<button class="btn btn-danger btn-sm" data-cancel-outgoing="${escapeHtml(tr.id)}">لغو ارسال</button>`
-                : ''
-            }
-          </div>
-        </div>`;
-      })
-      .join('');
-  }
-
   const shares = state.transfers.shares || [];
-  el.sharesList.innerHTML = shares
-    .map((sh) => {
-      const lanUrl = state.self ? `http://${state.self.ip}:${state.self.port}/d/${sh.token}` : `/d/${sh.token}`;
-      return `
-      <div class="transfer-card">
+
+  const hasIncoming = incoming.length > 0;
+  const hasOutgoingOrShares = outgoing.length > 0 || shares.length > 0;
+  el.incomingSection.classList.toggle('hidden', !hasIncoming);
+  el.outgoingSection.classList.toggle('hidden', !hasOutgoingOrShares);
+  el.transfersPanel.classList.toggle('hidden', !hasIncoming && !hasOutgoingOrShares);
+
+  reconcileList(
+    el.incomingList,
+    incoming,
+    (o) => `in:${o.id}`,
+    (offer) => {
+      const card = document.createElement('div');
+      card.className = 'transfer-card';
+      const preview = offer.files.slice(0, 3).map((f) => f.relativePath).join('، ');
+      const extra = offer.files.length > 3 ? ` و ${offer.files.length - 3} فایل دیگر` : '';
+      card.innerHTML = `
         <div class="transfer-top">
-          <strong>🔗 لینک اشتراک (${sh.files.length} فایل)</strong>
+          <strong>از: ${peerLabel(offer.sender)}</strong>
+          <span class="js-status-badge"></span>
+        </div>
+        <div class="muted">${offer.files.length} فایل • ${formatBytes(offer.totalBytes)} — ${escapeHtml(preview + extra)}</div>
+        <div class="progress-track"><div class="progress-fill" style="width:0%"></div></div>
+        <div class="transfer-top">
+          <span class="muted js-meta-text"></span>
+          <span class="js-actions"></span>
+        </div>
+        <div class="js-received"></div>`;
+      return card;
+    },
+    (card, offer) => {
+      const pct = offer.totalBytes > 0 ? Math.min(100, Math.round((offer.transferredBytes / offer.totalBytes) * 100)) : 0;
+      const metaHtml = `<span dir="ltr">${pct}% • ${formatSpeed(offer.speedBps)}</span> ${canceledNote(offer, 'receiver')}${offer.error ? ' • ' + escapeHtml(offer.error) : ''}`;
+      const actionsHtml = offer.status === 'pending'
+        ? `<div class="card-actions">
+             <button class="btn btn-accent btn-sm" data-respond="${escapeHtml(offer.id)}" data-accept="1">تایید و دریافت</button>
+             <button class="btn btn-danger btn-sm" data-respond="${escapeHtml(offer.id)}" data-accept="0">رد</button>
+           </div>`
+        : offer.status === 'accepted' || offer.status === 'transferring'
+          ? `<button class="btn btn-danger btn-sm" data-cancel-incoming="${escapeHtml(offer.id)}">لغو دریافت</button>`
+          : '';
+      updateTransferCardStatus(card, offer.status, pct, metaHtml, actionsHtml, renderReceivedFiles(offer));
+    }
+  );
+
+  reconcileList(
+    el.outgoingList,
+    outgoing,
+    (tr) => `out:${tr.id}`,
+    (tr) => {
+      const card = document.createElement('div');
+      card.className = 'transfer-card';
+      card.innerHTML = `
+        <div class="transfer-top">
+          <strong class="js-peer-title">به: ${peerLabel(tr.peer)}</strong>
+          <span class="js-status-badge"></span>
+        </div>
+        <div class="muted">${tr.files.length} فایل • ${formatBytes(tr.totalBytes)}</div>
+        <div class="progress-track"><div class="progress-fill" style="width:0%"></div></div>
+        <div class="transfer-top">
+          <span class="muted js-meta-text"></span>
+          <span class="js-actions"></span>
+        </div>`;
+      return card;
+    },
+    (card, tr) => {
+      const pct = tr.totalBytes > 0 ? Math.min(100, Math.round((tr.transferredBytes / tr.totalBytes) * 100)) : 0;
+      const peerTitle = card.querySelector('.js-peer-title');
+      if (peerTitle) peerTitle.innerHTML = `به: ${peerLabel(tr.peer)}`;
+      const metaHtml = `<span dir="ltr">${pct}% • ${formatSpeed(tr.speedBps)}</span> ${canceledNote(tr, 'sender')}${tr.error && tr.status !== 'canceled' ? ' • ' + escapeHtml(tr.error) : ''}`;
+      const actionsHtml = tr.status === 'waiting_accept' || tr.status === 'transferring'
+        ? `<button class="btn btn-danger btn-sm" data-cancel-outgoing="${escapeHtml(tr.id)}">لغو ارسال</button>`
+        : '';
+      updateTransferCardStatus(card, tr.status, pct, metaHtml, actionsHtml, '');
+    }
+  );
+
+  reconcileList(
+    el.sharesList,
+    shares,
+    (sh) => `share:${sh.token}`,
+    (sh) => {
+      const lanUrl = state.self ? `http://${state.self.ip}:${state.self.port}/d/${sh.token}` : `/d/${sh.token}`;
+      const card = document.createElement('div');
+      card.className = 'transfer-card';
+      card.innerHTML = `
+        <div class="transfer-top">
+          <strong>لینک اشتراک (${sh.files.length} فایل)</strong>
           <div class="card-actions">
             <button class="btn btn-secondary btn-sm" data-copy="${escapeHtml(lanUrl)}">کپی لینک</button>
             <button class="btn btn-danger btn-sm" data-del-share="${escapeHtml(sh.token)}">حذف</button>
           </div>
         </div>
-        <div class="muted" dir="ltr">${escapeHtml(lanUrl)}</div>
-      </div>`;
-    })
-    .join('');
-
-  el.sharesList.querySelectorAll('[data-copy]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      await navigator.clipboard.writeText(btn.dataset.copy);
-      btn.textContent = 'کپی شد ✓';
-      setTimeout(() => (btn.textContent = 'کپی لینک'), 1500);
-    });
-  });
-
-  el.sharesList.querySelectorAll('[data-del-share]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      await fetch(`/api/shares/${encodeURIComponent(btn.dataset.delShare)}`, { method: 'DELETE' });
-    });
-  });
+        <div class="muted js-share-url" dir="ltr">${escapeHtml(lanUrl)}</div>`;
+      return card;
+    },
+    (card, sh) => {
+      const lanUrl = state.self ? `http://${state.self.ip}:${state.self.port}/d/${sh.token}` : `/d/${sh.token}`;
+      const urlEl = card.querySelector('.js-share-url');
+      if (urlEl) urlEl.textContent = lanUrl;
+      const copyBtn = card.querySelector('[data-copy]');
+      if (copyBtn) copyBtn.dataset.copy = lanUrl;
+    }
+  );
 }
 
 function addFilesToQueue(items) {
@@ -401,7 +596,7 @@ async function sendQueueToSelectedPeer() {
   el.createShareBtn.disabled = true;
 
   try {
-    showBanner(`در حال ارسال درخواست به ${peer.name}...`);
+    showBanner(`در حال ارسال درخواست به ${peer.name}...`, { sticky: true });
     const offerRes = await fetch('/api/peers/send-offer', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -419,8 +614,8 @@ async function sendQueueToSelectedPeer() {
       },
     };
 
-    showBanner(`منتظر تایید ${peer.name}...`);
-    const waitUrl = `/api/peers/wait-offer?peerIp=${encodeURIComponent(peer.ip)}&peerPort=${peer.port}&offerId=${encodeURIComponent(offerData.offerId)}&transferId=${encodeURIComponent(offerData.transferId)}`;
+    showBanner(`منتظر تایید ${peer.name}...`, { sticky: true });
+    const waitUrl = `/api/peers/wait-offer?peerIp=${encodeURIComponent(peer.ip)}&peerPort=${encodeURIComponent(peer.port)}&offerId=${encodeURIComponent(offerData.offerId)}&transferId=${encodeURIComponent(offerData.transferId)}`;
     const waitRes = await fetch(waitUrl);
     const waitData = await waitRes.json();
     if (waitData.status !== 'accepted') {
@@ -436,8 +631,8 @@ async function sendQueueToSelectedPeer() {
     for (let i = 0; i < state.queuedFiles.length; i++) {
       if (activeSend.canceled) throw new Error('canceled');
       const item = state.queuedFiles[i];
-      showBanner(`در حال پرتاب فایل ${i + 1} از ${state.queuedFiles.length}: ${item.relativePath}`);
-      const uploadUrl = `/api/peers/proxy-upload?peerIp=${encodeURIComponent(peer.ip)}&peerPort=${peer.port}&offerId=${encodeURIComponent(offerData.offerId)}&transferId=${encodeURIComponent(offerData.transferId)}&fileIndex=${i}`;
+      showBanner(`در حال پرتاب فایل ${i + 1} از ${state.queuedFiles.length}: ${item.relativePath}`, { sticky: true });
+      const uploadUrl = `/api/peers/proxy-upload?peerIp=${encodeURIComponent(peer.ip)}&peerPort=${encodeURIComponent(peer.port)}&offerId=${encodeURIComponent(offerData.offerId)}&transferId=${encodeURIComponent(offerData.transferId)}&fileIndex=${i}`;
       await uploadBlob(uploadUrl, item.file);
     }
 
@@ -465,7 +660,7 @@ async function createShareFromQueue() {
   el.createShareBtn.disabled = true;
 
   try {
-    showBanner('در حال آماده‌سازی لینک شبکه داخلی...');
+    showBanner('در حال آماده‌سازی لینک شبکه داخلی...', { sticky: true });
     const res = await fetch('/api/shares', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -481,11 +676,11 @@ async function createShareFromQueue() {
     if (!res.ok) throw new Error(share.error || 'خطا در ساخت لینک');
 
     for (let i = 0; i < state.queuedFiles.length; i++) {
-      showBanner(`آماده‌سازی فایل ${i + 1} از ${state.queuedFiles.length}...`);
+      showBanner(`آماده‌سازی فایل ${i + 1} از ${state.queuedFiles.length}...`, { sticky: true });
       await uploadBlob(`/api/shares/${encodeURIComponent(share.token)}/files/${i}`, state.queuedFiles[i].file);
     }
 
-    showBanner(`لینک آماده است: ${share.url}`);
+    showBanner('لینک اشتراک آماده است ✓');
     state.queuedFiles = [];
     renderQueue();
   } catch (err) {
@@ -497,34 +692,92 @@ async function createShareFromQueue() {
 }
 
 function bindEvents() {
-  el.saveNameBtn.addEventListener('click', async () => {
-    const name = el.myNameInput.value.trim();
-    if (!name) return;
-    await fetch('/api/settings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name }),
-    });
+  // Name modal
+  el.nameChipBtn.addEventListener('click', () => {
+    setSettingsOpen(false);
+    openNameModal({ mandatory: false });
   });
 
-  el.manualPeerForm.addEventListener('submit', async (e) => {
+  el.nameModalCancelBtn.addEventListener('click', () => {
+    if (modalMode === 'edit') closeNameModal();
+  });
+
+  el.nameModal.addEventListener('click', (e) => {
+    if (e.target === el.nameModal && modalMode === 'edit') {
+      closeNameModal();
+    }
+  });
+
+  el.nameModalInput.addEventListener('input', () => {
+    if (el.nameModalInput.value.trim()) {
+      el.nameModalError.classList.add('hidden');
+      el.nameModalInput.closest('.modal-field').classList.remove('is-shaking');
+    }
+  });
+
+  el.nameForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const ip = el.manualIpInput.value.trim();
-    const port = Number(el.manualPortInput.value) || 41235;
-    if (!ip) return;
-    hideBanner();
-    const res = await fetch('/api/peers/manual', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ip, port }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      showBanner(`اتصال به ${ip}:${port} برقرار نشد: ${data.error}`);
+    const name = el.nameModalInput.value.trim();
+    if (!name) {
+      triggerNameInputError();
       return;
     }
-    el.manualIpInput.value = '';
-    showBanner(`${data.peer.name} به لیست هم‌تیمی‌ها اضافه شد ✓`);
+
+    el.nameModalSubmitBtn.disabled = true;
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      if (!res.ok) {
+        triggerNameInputError();
+        return;
+      }
+      if (state.self) {
+        state.self.name = name;
+        state.self.needsName = false;
+      }
+      el.myNameDisplay.textContent = name;
+      closeNameModal();
+      showBanner(`نام شما به «${name}» تغییر یافت ✓`);
+    } catch {
+      triggerNameInputError();
+    } finally {
+      el.nameModalSubmitBtn.disabled = false;
+    }
+  });
+
+  // Settings popover
+  el.settingsBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isOpen = !el.settingsPopover.classList.contains('hidden');
+    setSettingsOpen(!isOpen);
+  });
+
+  el.settingsPopover.addEventListener('click', (e) => e.stopPropagation());
+
+  document.addEventListener('click', () => {
+    if (!el.settingsPopover.classList.contains('hidden')) {
+      setSettingsOpen(false);
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (modalMode === 'edit') {
+      closeNameModal();
+    } else if (!el.settingsPopover.classList.contains('hidden')) {
+      setSettingsOpen(false);
+    }
+  });
+
+  // Delegated peer selection
+  el.peersList.addEventListener('click', (e) => {
+    const card = e.target.closest('.peer-card');
+    if (!card || card.classList.contains('card-leave')) return;
+    state.selectedPeerId = card.dataset.peerId;
+    renderPeers();
   });
 
   el.pickFilesBtn.addEventListener('click', () => el.fileInput.click());
@@ -550,8 +803,10 @@ function bindEvents() {
     el.dropzone.classList.add('drag-over');
   });
 
-  el.dropzone.addEventListener('dragleave', () => {
-    el.dropzone.classList.remove('drag-over');
+  el.dropzone.addEventListener('dragleave', (e) => {
+    if (!el.dropzone.contains(e.relatedTarget)) {
+      el.dropzone.classList.remove('drag-over');
+    }
   });
 
   el.dropzone.addEventListener('drop', async (e) => {
@@ -576,7 +831,7 @@ function bindEvents() {
     renderQueue();
   });
 
-  // Delegated: the incoming list is re-rendered on every SSE frame.
+  // Delegated incoming transfer actions
   el.incomingList.addEventListener('click', async (e) => {
     const respondBtn = e.target.closest('[data-respond]');
     if (respondBtn) {
@@ -608,14 +863,32 @@ function bindEvents() {
     }
   });
 
+  // Delegated outgoing cancel
   el.outgoingList.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-cancel-outgoing]');
     if (!btn) return;
     btn.disabled = true;
     const id = btn.dataset.cancelOutgoing;
-    // Server tells the receiver before the stream is cut; the SSE update then aborts the browser upload.
     await fetch(`/api/transfers/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
     if (activeSend && activeSend.transferId === id) activeSend.abort();
+  });
+
+  // Delegated share actions
+  el.sharesList.addEventListener('click', async (e) => {
+    const copyBtn = e.target.closest('[data-copy]');
+    if (copyBtn) {
+      await navigator.clipboard.writeText(copyBtn.dataset.copy);
+      copyBtn.textContent = 'کپی شد ✓';
+      setTimeout(() => {
+        if (copyBtn.isConnected) copyBtn.textContent = 'کپی لینک';
+      }, 1500);
+      return;
+    }
+    const delBtn = e.target.closest('[data-del-share]');
+    if (delBtn) {
+      delBtn.disabled = true;
+      await fetch(`/api/shares/${encodeURIComponent(delBtn.dataset.delShare)}`, { method: 'DELETE' });
+    }
   });
 
   el.autostartToggle.addEventListener('change', async () => {
@@ -629,23 +902,15 @@ function bindEvents() {
   el.quitBtn.addEventListener('click', async () => {
     if (!confirm('پرتاب بسته شود؟ تا اجرای دوباره، فایلی دریافت نمی‌کنید.')) return;
     await fetch('/api/shutdown', { method: 'POST' }).catch(() => {});
-    quitting = true;
+    document.body.classList.remove('modal-open');
     document.body.innerHTML = '<div class="closed-screen"><h2>پرتاب بسته شد</h2><p class="muted">برای اجرای دوباره، partab.exe را باز کنید.</p></div>';
   });
 
-  const promptInstall = async () => {
+  el.installAppBtn.addEventListener('click', async () => {
     if (!deferredInstall) return;
     deferredInstall.prompt();
     await deferredInstall.userChoice.catch(() => null);
     deferredInstall = null;
-    updateInstallUi();
-  };
-  el.installAppBtn.addEventListener('click', promptInstall);
-  el.installBannerBtn.addEventListener('click', promptInstall);
-  el.installDismissBtn.addEventListener('click', () => {
-    try {
-      localStorage.setItem('partab.installDismissed', '1');
-    } catch {}
     updateInstallUi();
   });
 
@@ -686,7 +951,6 @@ function connectEvents() {
   });
 }
 
-let quitting = false;
 let deferredInstall = null;
 
 function isInstalled() {
@@ -694,13 +958,8 @@ function isInstalled() {
 }
 
 function updateInstallUi() {
-  let dismissed = false;
-  try {
-    dismissed = localStorage.getItem('partab.installDismissed') === '1';
-  } catch {}
   const canInstall = Boolean(deferredInstall) && !isInstalled();
   el.installAppBtn.classList.toggle('hidden', !canInstall);
-  el.installBanner.classList.toggle('hidden', !canInstall || dismissed);
 }
 
 window.addEventListener('beforeinstallprompt', (e) => {
@@ -712,7 +971,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
 window.addEventListener('appinstalled', () => {
   deferredInstall = null;
   updateInstallUi();
-  showBanner('اپ پرتاب نصب شد ✓ از این به بعد از منوی استارت یا دسکتاپ بازش کنید.');
+  showBanner('اپ پرتاب نصب شد ✓');
 });
 
 bindEvents();

@@ -79,24 +79,6 @@ export class PeerDiscovery extends EventEmitter {
   }
 
   /**
-   * Register or refresh a peer manually (useful across VLANs or restricted broadcast).
-   */
-  upsertManualPeer({ id, name, hostname = '', ip, port, platform = 'unknown' }) {
-    const peerId = id || `manual-${ip}:${port}`;
-    this.peers.set(peerId, {
-      id: peerId,
-      name: name || ip,
-      hostname,
-      ip,
-      port: Number(port),
-      platform,
-      lastSeen: Date.now(),
-      manual: true,
-    });
-    this.emit('peers', this.getPeers());
-  }
-
-  /**
    * Return sorted list of currently active peers.
    */
   getPeers() {
@@ -167,7 +149,6 @@ export class PeerDiscovery extends EventEmitter {
       port: Number(msg.port),
       platform: String(msg.platform || 'unknown'),
       lastSeen: Date.now(),
-      manual: false,
     };
 
     const changed = !existing
@@ -185,7 +166,6 @@ export class PeerDiscovery extends EventEmitter {
     const now = Date.now();
     let changed = false;
     for (const [id, peer] of this.peers.entries()) {
-      if (peer.manual) continue;
       if (now - peer.lastSeen > this.peerTtlMs) {
         this.peers.delete(id);
         changed = true;

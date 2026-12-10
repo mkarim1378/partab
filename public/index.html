@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>پرتاب (Partab) — انتقال فایل شبکه داخلی</title>
+  <title>پرتاب — انتقال فایل شبکه داخلی</title>
   <meta name="theme-color" content="#0b1120" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" href="/icons/icon-192.png" />
@@ -12,76 +12,94 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div class="app-shell">
+  <div id="appShell" class="app-shell">
     <header class="topbar">
       <div class="brand">
-        <div class="brand-logo">🚀</div>
-        <div>
-          <h1>پرتاب <span class="brand-en">Partab</span></h1>
-          <p class="subtitle">انتقال مستقیم فایل و پوشه روی شبکه داخلی — بدون اینترنت</p>
+        <div class="brand-logo" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 2 11 13" />
+            <path d="m22 2-7 20-4-9-9-4Z" />
+          </svg>
         </div>
+        <h1>پرتاب</h1>
       </div>
 
-      <div class="identity-card">
-        <div class="identity-row">
-          <label for="myNameInput">نام سیستم شما:</label>
-          <input id="myNameInput" type="text" maxlength="64" />
-          <button id="saveNameBtn" class="btn btn-ghost" type="button">ذخیره</button>
+      <div class="topbar-actions">
+        <button id="nameChipBtn" class="name-chip" type="button" title="تغییر نام نمایشی">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="myNameDisplay">...</span>
+          <svg class="chip-edit-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 20h9" />
+            <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+          </svg>
+        </button>
+
+        <div class="settings-wrap">
+          <button id="settingsBtn" class="icon-btn" type="button" aria-label="تنظیمات" aria-expanded="false" title="تنظیمات">
+            <svg class="gear-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+            </svg>
+          </button>
+
+          <div id="settingsPopover" class="settings-popover hidden" role="dialog" aria-label="تنظیمات پرتاب">
+            <div class="popover-section">
+              <span class="popover-label">نشانی شبکه</span>
+              <span id="myAddressBadge" class="popover-value" dir="ltr">...</span>
+            </div>
+            <div class="popover-section">
+              <span class="popover-label">مسیر ذخیره</span>
+              <span id="downloadDirText" class="popover-value saved-path" dir="ltr">...</span>
+            </div>
+            <label id="autostartRow" class="toggle-row hidden">
+              <span>اجرای خودکار با ویندوز</span>
+              <span class="toggle-switch">
+                <input id="autostartToggle" type="checkbox" />
+                <span class="toggle-track"></span>
+              </span>
+            </label>
+            <button id="installAppBtn" class="btn btn-secondary btn-sm popover-action hidden" type="button">نصب اپلیکیشن پرتاب</button>
+          </div>
         </div>
-        <div class="identity-meta">
-          <span id="myAddressBadge" class="badge badge-info" dir="ltr">...</span>
-          <span id="downloadDirText" class="muted" dir="ltr">...</span>
-        </div>
-        <div class="identity-meta">
-          <label id="autostartRow" class="switch-row hidden">
-            <input id="autostartToggle" type="checkbox" />
-            <span>اجرای خودکار با ویندوز</span>
-          </label>
-          <button id="installAppBtn" class="btn btn-primary btn-sm hidden" type="button">نصب اپ پرتاب</button>
-          <button id="quitBtn" class="btn btn-ghost btn-sm" type="button">خروج از پرتاب</button>
-        </div>
+
+        <button id="quitBtn" class="icon-btn icon-btn-danger" type="button" aria-label="خروج از پرتاب" title="خروج از پرتاب">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
+            <line x1="12" y1="2" x2="12" y2="12" />
+          </svg>
+        </button>
       </div>
     </header>
 
-    <div id="installBanner" class="install-banner hidden">
-      <span>📌 پرتاب را به‌صورت اپ نصب کنید تا از منوی استارت یا دسکتاپ مستقیم باز شود.</span>
-      <div class="card-actions">
-        <button id="installBannerBtn" class="btn btn-primary btn-sm" type="button">نصب اپ</button>
-        <button id="installDismissBtn" class="btn btn-ghost btn-sm" type="button">بعداً</button>
-      </div>
-    </div>
-
     <div id="firewallBanner" class="firewall-banner hidden">
-      <span>⚠️ فایروال ویندوز هنوز دسترسی ورودی پرتاب را باز نکرده است (ممکن است هم‌تیمی‌ها شما را نبینند).</span>
-      <button id="fixFirewallBtn" class="btn btn-primary btn-sm" type="button">باز کردن خودکار فایروال</button>
+      <span>فایروال ویندوز دسترسی ورودی پرتاب را مسدود کرده است.</span>
+      <button id="fixFirewallBtn" class="btn btn-primary btn-sm" type="button">رفع خودکار</button>
     </div>
 
     <main class="grid">
-      <section class="panel">
+      <section class="panel peers-panel">
         <div class="panel-header">
-          <h2>هم‌تیمی‌های آنلاین</h2>
+          <h2>هم‌تیمی‌ها</h2>
           <span id="peerCountBadge" class="badge">0 آنلاین</span>
         </div>
-
         <div id="peersList" class="peers-list"></div>
-
-        <form id="manualPeerForm" class="manual-peer-form">
-          <input id="manualIpInput" type="text" placeholder="مثلاً 172.20.20.27" dir="ltr" />
-          <input id="manualPortInput" type="number" value="41235" dir="ltr" />
-          <button class="btn btn-secondary" type="submit">افزودن دستی IP</button>
-        </form>
       </section>
 
-      <section class="panel">
+      <section class="panel send-panel">
         <div class="panel-header">
-          <h2>پرتاب فایل یا پوشه</h2>
+          <h2>ارسال فایل</h2>
           <span id="selectedPeerLabel" class="badge badge-muted">هم‌تیمی انتخاب نشده</span>
         </div>
 
         <div id="dropzone" class="dropzone" tabindex="0">
-          <div class="dropzone-icon">📦</div>
-          <p class="dropzone-title">فایل یا پوشه را اینجا بکشید و رها کنید</p>
-          <p class="dropzone-sub">انتقال مستقیم دیسک به دیسک با حداکثر سرعت شبکه محلی</p>
+          <div class="dropzone-icon" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+          </div>
+          <p class="dropzone-title">فایل یا پوشه را اینجا رها کنید</p>
           <div class="dropzone-actions">
             <button id="pickFilesBtn" class="btn btn-secondary" type="button">انتخاب فایل</button>
             <button id="pickFolderBtn" class="btn btn-secondary" type="button">انتخاب پوشه</button>
@@ -97,32 +115,53 @@
           </div>
           <ul id="queueList" class="queue-list"></ul>
           <div class="send-actions">
-            <button id="sendPeerBtn" class="btn btn-primary" type="button">🚀 پرتاب به هم‌تیمی</button>
-            <button id="createShareBtn" class="btn btn-accent" type="button">🔗 ساخت لینک شبکه داخلی</button>
+            <button id="sendPeerBtn" class="btn btn-primary" type="button">پرتاب به هم‌تیمی</button>
+            <button id="createShareBtn" class="btn btn-accent" type="button">ساخت لینک داخلی</button>
           </div>
         </div>
-
-        <div id="uploadStatusBanner" class="status-banner hidden"></div>
       </section>
     </main>
 
-    <section class="panel transfers-panel">
+    <section id="transfersPanel" class="panel transfers-panel hidden">
       <div class="panel-header">
-        <h2>درخواست‌ها، انتقال‌ها و لینک‌های اشتراک</h2>
+        <h2>انتقال‌ها و لینک‌ها</h2>
       </div>
 
       <div class="transfers-grid">
-        <div>
-          <h3 class="subhead">درخواست‌های دریافتی</h3>
+        <div id="incomingSection" class="hidden">
+          <h3 class="subhead">دریافتی</h3>
           <div id="incomingList" class="cards-stack"></div>
         </div>
-        <div>
-          <h3 class="subhead">ارسال‌های شما و لینک‌ها</h3>
+        <div id="outgoingSection" class="hidden">
+          <h3 class="subhead">ارسالی و لینک‌ها</h3>
           <div id="outgoingList" class="cards-stack"></div>
           <div id="sharesList" class="cards-stack"></div>
         </div>
       </div>
     </section>
+  </div>
+
+  <div id="uploadStatusBanner" class="status-toast hidden" role="status" aria-live="polite"></div>
+
+  <div id="nameModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="nameModalTitle">
+    <form id="nameForm" class="modal-card" novalidate>
+      <div class="modal-logo" aria-hidden="true">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 2 11 13" />
+          <path d="m22 2-7 20-4-9-9-4Z" />
+        </svg>
+      </div>
+      <h2 id="nameModalTitle" class="modal-title">نام شما در پرتاب</h2>
+      <p id="nameModalSubtitle" class="modal-subtitle">برای دیده شدن در شبکه داخلی، نام خود را وارد کنید.</p>
+      <div class="modal-field">
+        <input id="nameModalInput" type="text" maxlength="64" placeholder="مثلاً: علی یا لپ‌تاپ دفتر" autocomplete="off" />
+        <span id="nameModalError" class="modal-error hidden">لطفاً یک نام وارد کنید.</span>
+      </div>
+      <div class="modal-actions">
+        <button id="nameModalCancelBtn" class="btn btn-ghost hidden" type="button">انصراف</button>
+        <button id="nameModalSubmitBtn" class="btn btn-primary" type="submit">شروع استفاده</button>
+      </div>
+    </form>
   </div>
 
   <script src="/app.js"></script>

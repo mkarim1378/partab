@@ -108,6 +108,7 @@ export function createPartabServer({ config, discovery, transfers, firewallState
       ip: getPrimaryLanIp(),
       port: config.httpPort,
       platform: process.platform,
+      needsName: Boolean(settings && !settings.get('name') && !process.env.PARTAB_NAME),
       autostart: isAutostartSupported() ? settings?.get('autostart') !== false : null,
       firewallOk: firewallState.ok !== false,
       interfaces: getLocalLanInterfaces(),
@@ -187,8 +188,13 @@ export function createPartabServer({ config, discovery, transfers, firewallState
           return;
         }
         const body = await readJsonBody(req);
-        if (typeof body.name === 'string' && body.name.trim()) {
-          discovery.name = body.name.trim().slice(0, 64);
+        if (Object.hasOwn(body, 'name')) {
+          const trimmed = typeof body.name === 'string' ? body.name.trim().slice(0, 64) : '';
+          if (!trimmed) {
+            sendJson(res, 400, { error: 'Name is required' });
+            return;
+          }
+          discovery.name = trimmed;
           settings?.update({ name: discovery.name });
           discovery.announce();
         }
@@ -219,27 +225,6 @@ export function createPartabServer({ config, discovery, transfers, firewallState
         firewallState.ok = fw.ok;
         broadcastState();
         sendJson(res, 200, { ok: fw.ok });
-        return;
-      }
-
-      if (req.method === 'POST' && pathname === '/api/peers/manual') {
-        const body = await readJsonBody(req);
-        const ip = String(body.ip || '').trim();
-        const port = Number(body.port) || config.httpPort;
-        if (!ip) {
-          sendJson(res, 400, { error: 'IP address is required' });
-          return;
-        }
-        const info = await requestJson(`http://${ip}:${port}/api/info`, { timeoutMs: 3000 });
-        discovery.upsertManualPeer({
-          id: info.id,
-          name: info.name || ip,
-          hostname: info.hostname || '',
-          ip,
-          port: info.port || port,
-          platform: info.platform || 'unknown',
-        });
-        sendJson(res, 200, { ok: true, peer: info });
         return;
       }
 
