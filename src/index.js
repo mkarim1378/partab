@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,20 +12,7 @@ import { getPrimaryLanIp } from './network.js';
 import { createPartabServer } from './server.js';
 import { getConfigDir, SettingsStore } from './settings.js';
 import { requestJson, TransferManager } from './transfer.js';
-
-/**
- * Open the default browser without spawning a visible console window.
- */
-function openBrowser(url) {
-  const [cmd, args] = process.platform === 'win32'
-    ? ['rundll32.exe', ['url.dll,FileProtocolHandler', url]]
-    : process.platform === 'darwin'
-      ? ['open', [url]]
-      : ['xdg-open', [url]];
-  const child = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true });
-  child.on('error', () => {});
-  child.unref();
-}
+import { openAppWindow } from './window.js';
 
 /**
  * Mirror console output into <configDir>/partab.log; rotates previous log so crash logs survive.
@@ -99,7 +86,7 @@ async function main() {
     || Boolean(existing?.id && existing?.hostname && Number(existing?.port) === config.httpPort);
   if (isPartabInstance) {
     console.log('Partab is already running; opening its window.');
-    if (!config.noOpen) openBrowser(localUrl);
+    if (!config.noOpen) openAppWindow(localUrl, { configDir });
     return;
   }
 
@@ -178,7 +165,7 @@ async function main() {
   console.log('');
 
   if (!config.noOpen) {
-    openBrowser(localUrl);
+    openAppWindow(localUrl, { configDir });
   }
 
   process.on('SIGINT', shutdown);

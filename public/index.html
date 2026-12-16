@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>پرتاب — انتقال فایل شبکه داخلی</title>
-  <meta name="theme-color" content="#0b1120" />
+  <title>پرتاب</title>
+  <meta name="theme-color" content="#0b0f1c" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" href="/icons/icon-192.png" />
   <link rel="apple-touch-icon" href="/icons/icon-192.png" />
@@ -12,16 +12,20 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
+  <div class="bg-ambient" aria-hidden="true">
+    <span class="bg-orb bg-orb-1"></span>
+    <span class="bg-orb bg-orb-2"></span>
+  </div>
   <div id="appShell" class="app-shell">
     <header class="topbar">
       <div class="brand">
         <div class="brand-logo" aria-hidden="true">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M22 2 11 13" />
-            <path d="m22 2-7 20-4-9-9-4Z" />
-          </svg>
+          <img src="/icons/icon-192.png" alt="" width="38" height="38" />
         </div>
-        <h1>پرتاب</h1>
+        <div class="brand-text">
+          <h1>پرتاب</h1>
+          <span class="brand-sub">انتقال مستقیم در شبکه داخلی</span>
+        </div>
       </div>
 
       <div class="topbar-actions">
@@ -167,10 +171,7 @@
   <div id="nameModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="nameModalTitle">
     <form id="nameForm" class="modal-card" novalidate>
       <div class="modal-logo" aria-hidden="true">
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M22 2 11 13" />
-          <path d="m22 2-7 20-4-9-9-4Z" />
-        </svg>
+        <img src="/icons/icon-192.png" alt="" width="52" height="52" />
       </div>
       <h2 id="nameModalTitle" class="modal-title">نام شما در پرتاب</h2>
       <p id="nameModalSubtitle" class="modal-subtitle">برای دیده شدن در شبکه داخلی، نام خود را وارد کنید.</p>
@@ -191,6 +192,9 @@
 
   <div id="confirmQuitModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirmQuitTitle">
     <div class="modal-card">
+      <div class="modal-logo" aria-hidden="true">
+        <img src="/icons/icon-192.png" alt="" width="48" height="48" />
+      </div>
       <h2 id="confirmQuitTitle" class="modal-title">خروج از پرتاب</h2>
       <p class="modal-subtitle">با بستن برنامه، تا اجرای دوباره امکان دریافت فایل نخواهید داشت.</p>
       <div class="modal-actions">

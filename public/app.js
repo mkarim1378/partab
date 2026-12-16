@@ -1401,7 +1401,8 @@ function bindEvents() {
     eventSource = null;
     await fetch('/api/shutdown', { method: 'POST' }).catch(() => {});
     document.body.classList.remove('modal-open');
-    document.body.innerHTML = '<div class="closed-screen"><h2>پرتاب بسته شد</h2><p class="muted">برای اجرای دوباره، partab.exe را باز کنید.</p></div>';
+    document.body.innerHTML = '<div class="closed-screen"><h2>پرتاب بسته شد</h2><p class="muted">برای اجرای دوباره، برنامه پرتاب را باز کنید.</p></div>';
+    setTimeout(() => { try { window.close(); } catch {} }, 250);
   });
 
   el.quitBtn.addEventListener('click', openConfirmQuitModal);
@@ -1475,7 +1476,9 @@ function connectEvents() {
 let deferredInstall = null;
 
 function isInstalled() {
-  return window.matchMedia('(display-mode: standalone)').matches;
+  return window.matchMedia('(display-mode: standalone)').matches
+    || window.matchMedia('(display-mode: minimal-ui)').matches
+    || Boolean(window.navigator.standalone);
 }
 
 function updateInstallUi() {

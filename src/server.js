@@ -686,10 +686,10 @@ export function createPartabServer({ config, discovery, transfers, firewallState
         const rows = share.files
           .map(
             (f) =>
-              `<li style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid #2a3346;">
-                <div style="min-width:0;overflow-wrap:anywhere;"><strong dir="ltr">${escapeHtml(f.relativePath)}</strong><div style="font-size:12px;color:#94a3b8">${formatBytes(f.size)}</div></div>
+              `<li style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid rgba(180,155,240,.16);">
+                <div style="min-width:0;overflow-wrap:anywhere;"><strong dir="ltr">${escapeHtml(f.relativePath)}</strong><div style="font-size:12px;color:#9aa6c0">${formatBytes(f.size)}</div></div>
                 ${f.ready
-                  ? `<a href="/d/${escapeHtml(share.token)}/${f.index}" style="flex-shrink:0;background:#38bdf8;color:#062238;padding:8px 14px;border-radius:9px;text-decoration:none;font-weight:700;font-size:13px;">دانلود</a>`
+                  ? `<a href="/d/${escapeHtml(share.token)}/${f.index}" style="flex-shrink:0;background:linear-gradient(135deg,#d5b8eb,#8f6ae8);color:#180c2e;padding:8px 14px;border-radius:9px;text-decoration:none;font-weight:700;font-size:13px;">دانلود</a>`
                   : `<span style="flex-shrink:0;color:#fbbf24;font-size:12px;">در حال آماده‌سازی...</span>`
                 }
               </li>`
@@ -703,12 +703,17 @@ export function createPartabServer({ config, discovery, transfers, firewallState
           : '';
         const html = `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${!allReady ? '<meta http-equiv="refresh" content="2">' : ''}<title>پرتاب — دانلود فایل</title>
         <style>@font-face{font-family:'Vazirmatn';src:url('/fonts/Vazirmatn-wght.woff2') format('woff2-variations'),url('/fonts/Vazirmatn-wght.woff2') format('woff2');font-weight:100 900;font-display:swap}</style></head>
-        <body style="margin:0;background:#080d1a;color:#f1f5f9;font-family:Vazirmatn,system-ui,Segoe UI,sans-serif;display:flex;justify-content:center;padding:32px 16px;">
-          <div style="width:100%;max-width:640px;background:#0f172a;border:1px solid #1e293b;border-radius:18px;padding:24px;">
-            <h1 style="margin:0 0 6px;font-size:22px;">پرتاب (Partab)</h1>
-            <p style="margin:0 0 16px;color:#94a3b8;font-size:13px;">انتقال مستقیم در شبکه داخلی (بدون اینترنت) • ${share.files.length} فایل (${formatBytes(totalSize)})</p>
+        <body style="margin:0;background:linear-gradient(135deg,#0b0f1c,#121024);min-height:100vh;color:#f1f5f9;font-family:Vazirmatn,system-ui,Segoe UI,sans-serif;display:flex;justify-content:center;align-items:flex-start;padding:32px 16px;">
+          <div style="width:100%;max-width:640px;background:rgba(16,21,38,.9);border:1px solid rgba(180,155,240,.24);border-radius:18px;padding:24px;">
+            <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px;">
+              <img src="/icons/icon-192.png" alt="" width="40" height="40" />
+              <div>
+                <h1 style="margin:0;font-size:20px;">پرتاب</h1>
+                <p style="margin:2px 0 0;color:#9aa6c0;font-size:12px;">انتقال مستقیم در شبکه داخلی • ${share.files.length} فایل (${formatBytes(totalSize)})</p>
+              </div>
+            </div>
             ${pendingNotice}${zipBtn}
-            <ul style="list-style:none;margin:0;padding:0;border:1px solid #2a3346;border-radius:12px;overflow:hidden;">${rows}</ul>
+            <ul style="list-style:none;margin:0;padding:0;border:1px solid rgba(180,155,240,.2);border-radius:12px;overflow:hidden;">${rows}</ul>
           </div>
         </body></html>`;
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
