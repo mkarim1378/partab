@@ -8,12 +8,8 @@ import { PUBLIC_ASSETS } from '../src/assets.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const DIST_DIR = path.join(ROOT, 'dist');
-const BUNDLE_PATH = path.join(DIST_DIR, 'partab.cjs');
-const SEA_CONFIG_PATH = path.join(DIST_DIR, 'sea-config.json');
-const BLOB_PATH = path.join(DIST_DIR, 'partab.blob');
-const EXE_NAME = process.platform === 'win32' ? 'partab.exe' : 'partab';
-const EXE_PATH = path.join(DIST_DIR, EXE_NAME);
+const DEFAULT_DIST_DIR = path.join(ROOT, 'dist');
+const DEFAULT_EXE_NAME = process.platform === 'win32' ? 'partab.exe' : 'partab';
 
 /**
  * Switch the PE header subsystem from console (3) to Windows GUI (2) so the exe
@@ -40,8 +36,16 @@ async function setWindowsGuiSubsystem(exePath) {
   }
 }
 
-async function main() {
-  await fsp.mkdir(DIST_DIR, { recursive: true });
+export async function buildExe({
+  outPath = path.join(DEFAULT_DIST_DIR, DEFAULT_EXE_NAME),
+  workDir = path.dirname(outPath),
+} = {}) {
+  const bundlePath = path.join(workDir, 'partab.cjs');
+  const seaConfigPath = path.join(workDir, 'sea-config.json');
+  const blobPath = path.join(workDir, 'partab.blob');
+
+  await fsp.mkdir(path.dirname(outPath), { recursive: true });
+  await fsp.mkdir(workDir, { recursive: true });
 
   console.log('1/4 Bundling Partab into single CommonJS entry...');
   await esbuild.build({
@@ -50,7 +54,7 @@ async function main() {
     platform: 'node',
     format: 'cjs',
     target: 'node22',
-    outfile: BUNDLE_PATH,
+    outfile: bundlePath,
     define: {
       'import.meta.url': 'undefined',
     },
@@ -58,44 +62,48 @@ async function main() {
 
   console.log('2/4 Generating Node SEA blob with embedded UI assets...');
   const seaConfig = {
-    main: BUNDLE_PATH,
-    output: BLOB_PATH,
+    main: bundlePath,
+    output: blobPath,
     disableExperimentalSEAWarning: true,
     useCodeCache: true,
     assets: Object.fromEntries(
       Object.values(PUBLIC_ASSETS).map((rel) => [rel, path.join(ROOT, 'public', rel)])
     ),
   };
-  await fsp.writeFile(SEA_CONFIG_PATH, JSON.stringify(seaConfig, null, 2));
-  execFileSync(process.execPath, ['--experimental-sea-config', SEA_CONFIG_PATH], { stdio: 'inherit' });
+  await fsp.writeFile(seaConfigPath, JSON.stringify(seaConfig, null, 2));
+  execFileSync(process.execPath, ['--experimental-sea-config', seaConfigPath], { stdio: 'inherit' });
 
-  console.log(`3/4 Creating standalone binary ${EXE_NAME}...`);
-  await fsp.copyFile(process.execPath, EXE_PATH);
+  console.log(`3/4 Creating standalone binary ${path.basename(outPath)}...`);
+  await fsp.copyFile(process.execPath, outPath);
 
-  const blobData = await fsp.readFile(BLOB_PATH);
-  await inject(EXE_PATH, 'NODE_SEA_BLOB', blobData, {
+  const blobData = await fsp.readFile(blobPath);
+  await inject(outPath, 'NODE_SEA_BLOB', blobData, {
     sentinelFuse: 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2',
     machoSegmentName: process.platform === 'darwin' ? 'NODE_SEA' : undefined,
     overwrite: true,
   });
 
   if (process.platform === 'win32') {
-    await setWindowsGuiSubsystem(EXE_PATH);
+    await setWindowsGuiSubsystem(outPath);
     console.log('    Marked as a windowed app (no console window).');
   }
 
   console.log('4/4 Cleaning temporary build artifacts...');
   await Promise.all([
-    fsp.rm(BUNDLE_PATH, { force: true }),
-    fsp.rm(SEA_CONFIG_PATH, { force: true }),
-    fsp.rm(BLOB_PATH, { force: true }),
+    fsp.rm(bundlePath, { force: true }),
+    fsp.rm(seaConfigPath, { force: true }),
+    fsp.rm(blobPath, { force: true }),
   ]);
 
-  const stat = await fsp.stat(EXE_PATH);
-  console.log(`\n[OK] Standalone executable ready: ${EXE_PATH} (${(stat.size / (1024 * 1024)).toFixed(1)} MB)`);
+  const stat = await fsp.stat(outPath);
+  console.log(`\n[OK] Standalone executable ready: ${outPath} (${(stat.size / (1024 * 1024)).toFixed(1)} MB)`);
+  return outPath;
 }
 
-main().catch((err) => {
-  console.error('Build failed:', err);
-  process.exit(1);
-});
+const isEntry = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isEntry) {
+  buildExe().catch((err) => {
+    console.error('Build failed:', err);
+    process.exit(1);
+  });
+}

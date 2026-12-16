@@ -21,14 +21,15 @@
 
 *(اختیاری: اسکریپت [scripts/setup-firewall.ps1](scripts/setup-firewall.ps1) همچنان برای بررسی سرعت لینک کارت شبکه ۱۰۰ مگابیت / ۱ گیگابیت در دسترس است.)*
 
-## توسعه و ساخت خروجی مستقل (`partab.exe`)
-برای بیلد مجدد فایل اجرایی مستقل روی سیستم توسعه‌دهنده (نیازمند Node.js 22+):
+## توسعه و ساخت خروجی مستقل (`partab.exe`) و فایل نصبی (`Partab-Setup.exe`)
+برای بیلد مجدد فایل اجرایی مستقل یا نصاب ویندوز روی سیستم توسعه‌دهنده (نیازمند Node.js 22+):
 ```powershell
 npm install
 npm test
 npm run build:exe
+npm run build:installer
 ```
-خروجی نهایی در مسیر `dist\partab.exe` ساخته می‌شود.
+خروجی‌های نهایی در مسیر `dist\partab.exe` (اجرای مستقیم) و `dist\Partab-Setup.exe` (نصاب کامل همراه با میانبر دسکتاپ، منوی استارت و حذف از طریق Windows Apps) ساخته می‌شوند.
 
 ## تست و بنچمارک سرعت
 ```powershell

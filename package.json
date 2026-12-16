@@ -8,7 +8,8 @@
     "start": "node src/index.js",
     "test": "node --test test/*.test.js",
     "bench": "node scripts/bench.js",
-    "build:exe": "node scripts/build-exe.js"
+    "build:exe": "node scripts/build-exe.js",
+    "build:installer": "node scripts/build-installer.js"
   },
   "engines": {
     "node": ">=22.0.0"
