@@ -2,6 +2,7 @@ const state = {
   self: null,
   peers: [],
   selectedPeerId: null,
+  peerFilter: '',
   queuedFiles: [], // { file: File, relativePath: string }
   transfers: { incoming: [], outgoing: [], shares: [] },
 };
@@ -14,14 +15,21 @@ const el = {
   settingsBtn: document.getElementById('settingsBtn'),
   settingsPopover: document.getElementById('settingsPopover'),
   myAddressBadge: document.getElementById('myAddressBadge'),
+  copyAddressBtn: document.getElementById('copyAddressBtn'),
+  interfacesList: document.getElementById('interfacesList'),
   downloadDirText: document.getElementById('downloadDirText'),
+  openDownloadsBtn: document.getElementById('openDownloadsBtn'),
   autostartRow: document.getElementById('autostartRow'),
   autostartToggle: document.getElementById('autostartToggle'),
+  soundToggle: document.getElementById('soundToggle'),
+  notifBtn: document.getElementById('notifBtn'),
   installAppBtn: document.getElementById('installAppBtn'),
   quitBtn: document.getElementById('quitBtn'),
   firewallBanner: document.getElementById('firewallBanner'),
   fixFirewallBtn: document.getElementById('fixFirewallBtn'),
   peerCountBadge: document.getElementById('peerCountBadge'),
+  peerSearchWrap: document.getElementById('peerSearchWrap'),
+  peerSearchInput: document.getElementById('peerSearchInput'),
   peersList: document.getElementById('peersList'),
   selectedPeerLabel: document.getElementById('selectedPeerLabel'),
   dropzone: document.getElementById('dropzone'),
@@ -36,12 +44,14 @@ const el = {
   sendPeerBtn: document.getElementById('sendPeerBtn'),
   createShareBtn: document.getElementById('createShareBtn'),
   transfersPanel: document.getElementById('transfersPanel'),
+  clearHistoryBtn: document.getElementById('clearHistoryBtn'),
   incomingSection: document.getElementById('incomingSection'),
   incomingList: document.getElementById('incomingList'),
   outgoingSection: document.getElementById('outgoingSection'),
   outgoingList: document.getElementById('outgoingList'),
   sharesList: document.getElementById('sharesList'),
   uploadStatusBanner: document.getElementById('uploadStatusBanner'),
+  windowDropOverlay: document.getElementById('windowDropOverlay'),
   nameModal: document.getElementById('nameModal'),
   nameForm: document.getElementById('nameForm'),
   nameModalTitle: document.getElementById('nameModalTitle'),
@@ -50,9 +60,15 @@ const el = {
   nameModalError: document.getElementById('nameModalError'),
   nameModalCancelBtn: document.getElementById('nameModalCancelBtn'),
   nameModalSubmitBtn: document.getElementById('nameModalSubmitBtn'),
+  confirmQuitModal: document.getElementById('confirmQuitModal'),
+  confirmQuitCancelBtn: document.getElementById('confirmQuitCancelBtn'),
+  confirmQuitOkBtn: document.getElementById('confirmQuitOkBtn'),
 };
 
+const BASE_TITLE = document.title;
 const CHECK_ICON_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12" /></svg>`;
+const expandedOffers = new Set();
+const expandedQrTokens = new Set();
 
 function formatBytes(bytes) {
   if (!bytes) return '0 B';
@@ -66,6 +82,49 @@ function formatSpeed(bps) {
   const mbps = (bps * 8) / 1_000_000;
   const mbs = bps / (1024 * 1024);
   return `${mbs.toFixed(1)} MB/s (${mbps.toFixed(0)} Mbps)`;
+}
+
+function formatEta(transferred, total, bps) {
+  if (!bps || !total || transferred >= total) return '';
+  const sec = Math.ceil((total - transferred) / bps);
+  if (sec < 60) return `~${sec} ثانیه مانده`;
+  const min = Math.ceil(sec / 60);
+  return `~${min} دقیقه مانده`;
+}
+
+function platformLabel(platform) {
+  switch (platform) {
+    case 'win32': return 'Windows';
+    case 'darwin': return 'macOS';
+    case 'linux': return 'Linux';
+    default: return '';
+  }
+}
+
+function playChime() {
+  if (localStorage.getItem('partab_sound') === '0') return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    for (const [offset, freq] of [[0, 587.33], [0.11, 880]]) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + offset);
+      gain.gain.setValueAtTime(0.0001, now + offset);
+      gain.gain.exponentialRampToValueAtTime(0.07, now + offset + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.24);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.26);
+    }
+    setTimeout(() => ctx.close().catch(() => {}), 500);
+  } catch {
+    // Audio playback may be blocked prior to user gesture.
+  }
 }
 
 function escapeHtml(str) {
@@ -241,10 +300,21 @@ function renderHeader() {
   if (!state.self) return;
   el.myNameDisplay.textContent = state.self.name || '...';
   el.myAddressBadge.textContent = `${state.self.ip}:${state.self.port}`;
+  const ifaces = state.self.interfaces || [];
+  if (ifaces.length > 1) {
+    el.interfacesList.classList.remove('hidden');
+    el.interfacesList.innerHTML = ifaces
+      .slice(0, 4)
+      .map((i) => `<span>${escapeHtml(i.name)}: ${escapeHtml(i.address)}</span>`)
+      .join('');
+  } else {
+    el.interfacesList.classList.add('hidden');
+  }
   el.autostartRow.classList.toggle('hidden', state.self.autostart === null || state.self.autostart === undefined);
   el.autostartToggle.checked = Boolean(state.self.autostart);
   el.downloadDirText.textContent = state.transfers.downloadDir || '';
   el.firewallBanner.classList.toggle('hidden', state.self.firewallOk !== false);
+  updateNotificationUi();
 
   if (state.self.needsName && modalMode !== 'mandatory') {
     setSettingsOpen(false);
@@ -254,8 +324,22 @@ function renderHeader() {
   }
 }
 
+function updateNotificationUi() {
+  if (!el.notifBtn || typeof Notification === 'undefined') return;
+  const perm = Notification.permission;
+  el.notifBtn.classList.toggle('hidden', perm === 'granted');
+  if (perm === 'denied') {
+    el.notifBtn.textContent = 'اعلان مرورگر مسدود است';
+    el.notifBtn.disabled = true;
+  } else if (perm === 'default') {
+    el.notifBtn.textContent = 'فعال‌سازی اعلان دسکتاپ';
+    el.notifBtn.disabled = false;
+  }
+}
+
 function renderPeers() {
   el.peerCountBadge.textContent = `${state.peers.length} آنلاین`;
+  el.peerSearchWrap.classList.toggle('hidden', state.peers.length <= 4 && !state.peerFilter);
 
   if (state.selectedPeerId && !state.peers.some((p) => p.id === state.selectedPeerId)) {
     state.selectedPeerId = null;
@@ -269,12 +353,19 @@ function renderPeers() {
   el.selectedPeerLabel.className = selected ? 'badge badge-ok' : 'badge badge-muted';
   el.sendPeerBtn.disabled = !selected || state.queuedFiles.length === 0;
 
-  if (state.peers.length === 0) {
+  const query = state.peerFilter.trim().toLowerCase();
+  const visiblePeers = query
+    ? state.peers.filter((p) => p.name.toLowerCase().includes(query) || p.ip.toLowerCase().includes(query) || (p.hostname || '').toLowerCase().includes(query))
+    : state.peers;
+
+  if (visiblePeers.length === 0) {
     reconcileList(el.peersList, [], () => '', () => document.createElement('div'), () => {});
     if (!el.peersList.querySelector('.empty-state')) {
       const empty = document.createElement('div');
       empty.className = 'empty-state card-enter';
-      empty.innerHTML = 'هم‌تیمی آنلاینی روی شبکه پیدا نشد.<br>روی سیستم همکار هم «پرتاب» را باز کنید.';
+      empty.innerHTML = state.peers.length === 0
+        ? 'هم‌تیمی آنلاینی روی شبکه پیدا نشد.<br>روی سیستم همکار هم «پرتاب» را باز کنید.'
+        : 'هم‌تیمی با این جستجو پیدا نشد.';
       el.peersList.appendChild(empty);
     }
     return;
@@ -282,11 +373,13 @@ function renderPeers() {
 
   reconcileList(
     el.peersList,
-    state.peers,
+    visiblePeers,
     (p) => p.id,
     (peer) => {
       const card = document.createElement('div');
       card.className = 'peer-card';
+      card.tabIndex = 0;
+      card.setAttribute('role', 'option');
       card.dataset.peerId = peer.id;
       card.innerHTML = `
         <div class="peer-main">
@@ -302,8 +395,11 @@ function renderPeers() {
     (card, peer) => {
       const isSelected = peer.id === state.selectedPeerId;
       card.dataset.peerId = peer.id;
+      card.setAttribute('aria-selected', isSelected ? 'true' : 'false');
       card.classList.toggle('selected', isSelected);
-      card.querySelector('.peer-name').textContent = peer.name;
+      card.title = peer.hostname ? `${peer.name} (${peer.hostname})` : peer.name;
+      const plat = platformLabel(peer.platform);
+      card.querySelector('.peer-name').innerHTML = `${escapeHtml(peer.name)}${plat ? `<span class="peer-platform" dir="ltr">${plat}</span>` : ''}`;
       card.querySelector('.peer-meta').textContent = peer.ip;
     }
   );
@@ -325,8 +421,11 @@ function renderQueue() {
     .map(
       (item, idx) => `
       <li style="animation-delay:${Math.min(idx * 25, 220)}ms">
-        <span dir="ltr">${escapeHtml(item.relativePath)}</span>
-        <span class="muted" dir="ltr">${formatBytes(item.file.size)}</span>
+        <span class="queue-item-name" dir="ltr">${escapeHtml(item.relativePath)}</span>
+        <span class="queue-item-meta">
+          <span class="muted" dir="ltr">${formatBytes(item.file.size)}</span>
+          <button class="queue-remove-btn" type="button" data-remove-queue="${idx}" title="حذف از صف" aria-label="حذف ${escapeHtml(item.relativePath)}">×</button>
+        </span>
       </li>`
     )
     .join('');
@@ -373,8 +472,8 @@ function renderReceivedFiles(offer) {
           <div dir="ltr" title="${escapeHtml(f.savedPath)}">${escapeHtml(f.relativePath)} <span class="muted">(${formatBytes(f.size)})</span></div>
         </div>
         <div class="card-actions">
-          <button class="btn btn-secondary btn-sm" data-reveal="${base}/${f.index}/reveal">نمایش در پوشه</button>
-          <a class="btn btn-accent btn-sm" href="${base}/${f.index}" download="${escapeHtml(f.name)}">ذخیره در…</a>
+          <button class="btn btn-primary btn-sm" data-reveal="${base}/${f.index}/reveal">نمایش در پوشه</button>
+          <a class="btn btn-secondary btn-sm" href="${base}/${f.index}" download="${escapeHtml(f.name)}" title="ذخیره یک کپی دیگر از طریق مرورگر">ذخیره کپی در…</a>
         </div>
       </li>`
     )
@@ -385,11 +484,39 @@ function renderReceivedFiles(offer) {
     </div>`;
 }
 
-// Offers already completed before this page loaded; null until the first snapshot arrives.
+// Offers already completed/seen before this page loaded; null until the first snapshot arrives.
 let announcedOffers = null;
+let seenPendingOffers = null;
 
 function announceCompletedOffers() {
-  const completed = (state.transfers.incoming || []).filter((o) => o.status === 'completed');
+  const incoming = state.transfers.incoming || [];
+  const completed = incoming.filter((o) => o.status === 'completed');
+  const pending = incoming.filter((o) => o.status === 'pending');
+
+  document.title = pending.length > 0 ? `(${pending.length} درخواست جدید) ${BASE_TITLE}` : BASE_TITLE;
+
+  if (seenPendingOffers === null) {
+    seenPendingOffers = new Set(pending.map((o) => o.id));
+  } else {
+    for (const offer of pending) {
+      if (seenPendingOffers.has(offer.id)) continue;
+      seenPendingOffers.add(offer.id);
+      playChime();
+      if (document.hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        try {
+          const n = new Notification('درخواست دریافت فایل در پرتاب', {
+            body: `${offer.sender.name} می‌خواهد ${offer.files.length} فایل (${formatBytes(offer.totalBytes)}) بفرستد.`,
+            icon: '/icons/icon-192.png',
+            tag: `partab-offer-${offer.id}`,
+          });
+          n.onclick = () => { window.focus(); n.close(); };
+        } catch {
+          // Ignore notification creation failure.
+        }
+      }
+    }
+  }
+
   if (announcedOffers === null) {
     announcedOffers = new Set(completed.map((o) => o.id));
     return;
@@ -460,6 +587,9 @@ function renderTransfers() {
 
   const hasIncoming = incoming.length > 0;
   const hasOutgoingOrShares = outgoing.length > 0 || shares.length > 0;
+  const hasEnded = incoming.some((o) => o.status !== 'pending' && o.status !== 'accepted' && o.status !== 'transferring')
+    || outgoing.some((t) => t.status !== 'waiting_accept' && t.status !== 'transferring');
+  el.clearHistoryBtn.classList.toggle('hidden', !hasEnded);
   el.incomingSection.classList.toggle('hidden', !hasIncoming);
   el.outgoingSection.classList.toggle('hidden', !hasOutgoingOrShares);
   el.transfersPanel.classList.toggle('hidden', !hasIncoming && !hasOutgoingOrShares);
@@ -473,12 +603,16 @@ function renderTransfers() {
       card.className = 'transfer-card';
       const preview = offer.files.slice(0, 3).map((f) => f.relativePath).join('، ');
       const extra = offer.files.length > 3 ? ` و ${offer.files.length - 3} فایل دیگر` : '';
+      const expandBtn = offer.files.length > 3
+        ? ` <button class="btn btn-ghost btn-xs" type="button" data-toggle-files="${escapeHtml(offer.id)}">مشاهده همه</button>`
+        : '';
       card.innerHTML = `
         <div class="transfer-top">
           <strong>از: ${peerLabel(offer.sender)}</strong>
           <span class="js-status-badge"></span>
         </div>
-        <div class="muted">${offer.files.length} فایل • ${formatBytes(offer.totalBytes)} — ${escapeHtml(preview + extra)}</div>
+        <div class="muted">${offer.files.length} فایل • ${formatBytes(offer.totalBytes)} — ${escapeHtml(preview + extra)}${expandBtn}</div>
+        <div class="js-offer-files hidden"></div>
         <div class="progress-track"><div class="progress-fill" style="width:0%"></div></div>
         <div class="transfer-top">
           <span class="muted js-meta-text"></span>
@@ -491,7 +625,10 @@ function renderTransfers() {
       const pct = offer.totalBytes > 0
         ? Math.min(100, Math.round((offer.transferredBytes / offer.totalBytes) * 100))
         : (offer.status === 'completed' ? 100 : 0);
-      const metaHtml = `<span dir="ltr">${pct}% • ${formatSpeed(offer.speedBps)}</span>${canceledNote(offer, 'receiver')}${offer.error ? ' • ' + escapeHtml(offer.error) : ''}`;
+      const eta = offer.status === 'transferring' ? formatEta(offer.transferredBytes, offer.totalBytes, offer.speedBps) : '';
+      const bytesPart = offer.status === 'transferring' ? ` • ${formatBytes(offer.transferredBytes)} / ${formatBytes(offer.totalBytes)}` : '';
+      const etaPart = eta ? ` • ${eta}` : '';
+      const metaHtml = `<span dir="ltr">${pct}% • ${formatSpeed(offer.speedBps)}${bytesPart}</span>${etaPart}${canceledNote(offer, 'receiver')}${offer.error ? ' • ' + escapeHtml(offer.error) : ''}`;
       const actionsHtml = offer.status === 'pending'
         ? `<div class="card-actions">
              <button class="btn btn-accent btn-sm" data-respond="${escapeHtml(offer.id)}" data-accept="1">تایید و دریافت</button>
@@ -501,6 +638,20 @@ function renderTransfers() {
           ? `<button class="btn btn-danger btn-sm" data-cancel-incoming="${escapeHtml(offer.id)}">لغو دریافت</button>`
           : '';
       updateTransferCardStatus(card, offer.status, pct, metaHtml, actionsHtml, renderReceivedFiles(offer));
+
+      const filesSlot = card.querySelector('.js-offer-files');
+      const toggleBtn = card.querySelector('[data-toggle-files]');
+      if (filesSlot && toggleBtn) {
+        const isExpanded = expandedOffers.has(offer.id);
+        toggleBtn.textContent = isExpanded ? 'بستن لیست' : 'مشاهده همه';
+        filesSlot.classList.toggle('hidden', !isExpanded);
+        if (isExpanded && filesSlot.dataset.built !== '1') {
+          filesSlot.dataset.built = '1';
+          filesSlot.innerHTML = `<ul class="offer-files-list">${offer.files
+            .map((f) => `<li><span dir="ltr">${escapeHtml(f.relativePath)}</span><span class="muted" dir="ltr">${formatBytes(f.size)}</span></li>`)
+            .join('')}</ul>`;
+        }
+      }
     }
   );
 
@@ -511,12 +662,14 @@ function renderTransfers() {
     (tr) => {
       const card = document.createElement('div');
       card.className = 'transfer-card';
+      const preview = tr.files.slice(0, 3).map((f) => f.relativePath || f.name).join('، ');
+      const extra = tr.files.length > 3 ? ` و ${tr.files.length - 3} فایل دیگر` : '';
       card.innerHTML = `
         <div class="transfer-top">
           <strong class="js-peer-title">به: ${peerLabel(tr.peer)}</strong>
           <span class="js-status-badge"></span>
         </div>
-        <div class="muted">${tr.files.length} فایل • ${formatBytes(tr.totalBytes)}</div>
+        <div class="muted">${tr.files.length} فایل • ${formatBytes(tr.totalBytes)}${preview ? ' — ' + escapeHtml(preview + extra) : ''}</div>
         <div class="progress-track"><div class="progress-fill" style="width:0%"></div></div>
         <div class="transfer-top">
           <span class="muted js-meta-text"></span>
@@ -530,7 +683,10 @@ function renderTransfers() {
         : (tr.status === 'completed' ? 100 : 0);
       const peerTitle = card.querySelector('.js-peer-title');
       if (peerTitle) peerTitle.innerHTML = `به: ${peerLabel(tr.peer)}`;
-      const metaHtml = `<span dir="ltr">${pct}% • ${formatSpeed(tr.speedBps)}</span>${canceledNote(tr, 'sender')}${tr.error && tr.status !== 'canceled' ? ' • ' + escapeHtml(tr.error) : ''}`;
+      const eta = tr.status === 'transferring' ? formatEta(tr.transferredBytes, tr.totalBytes, tr.speedBps) : '';
+      const bytesPart = tr.status === 'transferring' ? ` • ${formatBytes(tr.transferredBytes)} / ${formatBytes(tr.totalBytes)}` : '';
+      const etaPart = eta ? ` • ${eta}` : '';
+      const metaHtml = `<span dir="ltr">${pct}% • ${formatSpeed(tr.speedBps)}${bytesPart}</span>${etaPart}${canceledNote(tr, 'sender')}${tr.error && tr.status !== 'canceled' ? ' • ' + escapeHtml(tr.error) : ''}`;
       const actionsHtml = tr.status === 'waiting_accept' || tr.status === 'transferring'
         ? `<button class="btn btn-danger btn-sm" data-cancel-outgoing="${escapeHtml(tr.id)}">لغو ارسال</button>`
         : '';
@@ -544,17 +700,23 @@ function renderTransfers() {
     (sh) => `share:${sh.token}`,
     (sh) => {
       const lanUrl = state.self ? `http://${state.self.ip}:${state.self.port}/d/${sh.token}` : `/d/${sh.token}`;
+      const totalBytes = sh.files.reduce((acc, f) => acc + (Number(f.size) || 0), 0);
+      const preview = sh.files.slice(0, 3).map((f) => f.relativePath).join('، ');
+      const extra = sh.files.length > 3 ? ` و ${sh.files.length - 3} فایل دیگر` : '';
       const card = document.createElement('div');
       card.className = 'transfer-card';
       card.innerHTML = `
         <div class="transfer-top">
-          <strong>لینک اشتراک (${sh.files.length} فایل)</strong>
+          <strong>لینک اشتراک (${sh.files.length} فایل • ${formatBytes(totalBytes)})</strong>
           <div class="card-actions">
+            <button class="btn btn-secondary btn-sm" data-qr-toggle="${escapeHtml(sh.token)}">کد QR</button>
             <button class="btn btn-secondary btn-sm" data-copy="${escapeHtml(lanUrl)}">کپی لینک</button>
             <button class="btn btn-danger btn-sm" data-del-share="${escapeHtml(sh.token)}">حذف</button>
           </div>
         </div>
-        <div class="muted js-share-url" dir="ltr">${escapeHtml(lanUrl)}</div>`;
+        <div class="muted">${escapeHtml(preview + extra)}</div>
+        <div class="muted js-share-url" dir="ltr">${escapeHtml(lanUrl)}</div>
+        <div class="qr-box js-share-qr hidden"></div>`;
       return card;
     },
     (card, sh) => {
@@ -571,6 +733,18 @@ function renderTransfers() {
           copyBtn.textContent = `در حال آماده‌سازی (${readyCount}/${sh.files.length})`;
         } else if (copyBtn.dataset.copied !== '1') {
           copyBtn.textContent = 'کپی لینک';
+        }
+      }
+      const qrBtn = card.querySelector('[data-qr-toggle]');
+      const qrBox = card.querySelector('.js-share-qr');
+      if (qrBtn && qrBox) {
+        qrBtn.disabled = !allReady;
+        const showQr = allReady && expandedQrTokens.has(sh.token);
+        qrBtn.textContent = showQr ? 'بستن QR' : 'کد QR';
+        qrBox.classList.toggle('hidden', !showQr);
+        if (showQr && qrBox.dataset.qrUrl !== lanUrl && typeof window.renderPartabQrSvg === 'function') {
+          qrBox.dataset.qrUrl = lanUrl;
+          qrBox.innerHTML = window.renderPartabQrSvg(lanUrl, 152);
         }
       }
     }
@@ -833,15 +1007,78 @@ function bindEvents() {
   });
 
   document.addEventListener('keydown', (e) => {
+    const activeModal = !el.confirmQuitModal.classList.contains('hidden')
+      ? el.confirmQuitModal
+      : (!el.nameModal.classList.contains('hidden') ? el.nameModal : null);
+
+    if (e.key === 'Tab' && activeModal) {
+      const focusables = Array.from(
+        activeModal.querySelectorAll('button:not(:disabled):not(.hidden), input:not(:disabled):not(.hidden)')
+      ).filter((n) => n.offsetParent !== null);
+      if (focusables.length > 0) {
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+      return;
+    }
+
     if (e.key !== 'Escape') return;
-    if (modalMode === 'edit') {
+    if (!el.confirmQuitModal.classList.contains('hidden')) {
+      closeConfirmQuitModal();
+    } else if (modalMode === 'edit') {
       closeNameModal();
     } else if (!el.settingsPopover.classList.contains('hidden')) {
       setSettingsOpen(false);
     }
   });
 
-  // Delegated peer selection
+  // Settings extra controls
+  el.copyAddressBtn.addEventListener('click', async () => {
+    const addr = el.myAddressBadge.textContent;
+    if (!addr || addr === '...') return;
+    const ok = await copyText(`http://${addr}`);
+    if (ok) {
+      el.copyAddressBtn.textContent = 'کپی شد';
+      setTimeout(() => { el.copyAddressBtn.textContent = 'کپی'; }, 1400);
+    }
+  });
+
+  el.openDownloadsBtn.addEventListener('click', async () => {
+    el.openDownloadsBtn.disabled = true;
+    try {
+      const res = await fetch('/api/open-downloads', { method: 'POST' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch {
+      showBanner('باز کردن پوشه دانلود ممکن نشد.');
+    } finally {
+      el.openDownloadsBtn.disabled = false;
+    }
+  });
+
+  el.soundToggle.checked = localStorage.getItem('partab_sound') !== '0';
+  el.soundToggle.addEventListener('change', () => {
+    localStorage.setItem('partab_sound', el.soundToggle.checked ? '1' : '0');
+  });
+
+  el.notifBtn.addEventListener('click', async () => {
+    if (typeof Notification === 'undefined') return;
+    await Notification.requestPermission().catch(() => null);
+    updateNotificationUi();
+  });
+
+  el.peerSearchInput.addEventListener('input', () => {
+    state.peerFilter = el.peerSearchInput.value;
+    renderPeers();
+  });
+
+  // Delegated peer selection (mouse + keyboard)
   el.peersList.addEventListener('click', (e) => {
     const card = e.target.closest('.peer-card');
     if (!card || card.classList.contains('card-leave')) return;
@@ -849,8 +1086,30 @@ function bindEvents() {
     renderPeers();
   });
 
+  el.peersList.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const card = e.target.closest('.peer-card');
+    if (!card || card.classList.contains('card-leave')) return;
+    e.preventDefault();
+    state.selectedPeerId = card.dataset.peerId;
+    renderPeers();
+  });
+
   el.pickFilesBtn.addEventListener('click', () => el.fileInput.click());
   el.pickFolderBtn.addEventListener('click', () => el.folderInput.click());
+
+  el.dropzone.addEventListener('click', (e) => {
+    if (e.target.closest('button')) return;
+    el.fileInput.click();
+  });
+
+  el.dropzone.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      if (e.target.closest('button')) return;
+      e.preventDefault();
+      el.fileInput.click();
+    }
+  });
 
   el.fileInput.addEventListener('change', (e) => {
     const items = Array.from(e.target.files || []).map((file) => ({ file, relativePath: file.name }));
@@ -867,26 +1126,13 @@ function bindEvents() {
     e.target.value = '';
   });
 
-  el.dropzone.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    el.dropzone.classList.add('drag-over');
-  });
-
-  el.dropzone.addEventListener('dragleave', (e) => {
-    if (!el.dropzone.contains(e.relatedTarget)) {
-      el.dropzone.classList.remove('drag-over');
-    }
-  });
-
-  el.dropzone.addEventListener('drop', async (e) => {
-    e.preventDefault();
-    el.dropzone.classList.remove('drag-over');
+  async function handleDataTransferDrop(dataTransfer) {
     // Extract DataTransferItem entries synchronously before the first await clears the list.
-    const rawItems = Array.from(e.dataTransfer?.items || []).map((item) => ({
+    const rawItems = Array.from(dataTransfer?.items || []).map((item) => ({
       entry: item.webkitGetAsEntry?.() || null,
       file: item.getAsFile?.() || null,
     }));
-    const fallbackFiles = rawItems.length === 0 ? Array.from(e.dataTransfer?.files || []) : [];
+    const fallbackFiles = rawItems.length === 0 ? Array.from(dataTransfer?.files || []) : [];
 
     const collected = [];
     let failedCount = 0;
@@ -906,6 +1152,75 @@ function bindEvents() {
     }
     if (collected.length > 0) addFilesToQueue(collected);
     if (failedCount > 0) showBanner(`خواندن ${failedCount} مورد از فایل‌های کشیده‌شده ممکن نشد.`);
+  }
+
+  let windowDragDepth = 0;
+  window.addEventListener('dragenter', (e) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    windowDragDepth++;
+    el.windowDropOverlay.classList.remove('hidden');
+  });
+  window.addEventListener('dragleave', () => {
+    windowDragDepth = Math.max(0, windowDragDepth - 1);
+    if (windowDragDepth === 0) el.windowDropOverlay.classList.add('hidden');
+  });
+  window.addEventListener('dragover', (e) => {
+    if (e.dataTransfer?.types?.includes('Files')) e.preventDefault();
+  });
+  window.addEventListener('drop', async (e) => {
+    windowDragDepth = 0;
+    el.windowDropOverlay.classList.add('hidden');
+    if (el.dropzone.contains(e.target)) return;
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    await handleDataTransferDrop(e.dataTransfer);
+  });
+
+  document.addEventListener('paste', (e) => {
+    if (modalMode || !el.confirmQuitModal.classList.contains('hidden')) return;
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    const files = Array.from(e.clipboardData?.files || []);
+    if (files.length === 0) return;
+    e.preventDefault();
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const items = files.map((file, i) => {
+      const hasGenericName = !file.name || file.name === 'image.png';
+      const ext = file.type?.split('/')[1] || 'png';
+      const name = hasGenericName ? `clipboard-${stamp}${files.length > 1 ? `-${i + 1}` : ''}.${ext}` : file.name;
+      return { file, relativePath: name };
+    });
+    addFilesToQueue(items);
+    showBanner(`${items.length} فایل از کلیپ‌بورد به صف اضافه شد ✓`);
+  });
+
+  el.dropzone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    el.dropzone.classList.add('drag-over');
+  });
+
+  el.dropzone.addEventListener('dragleave', (e) => {
+    if (!el.dropzone.contains(e.relatedTarget)) {
+      el.dropzone.classList.remove('drag-over');
+    }
+  });
+
+  el.dropzone.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    windowDragDepth = 0;
+    el.windowDropOverlay.classList.add('hidden');
+    el.dropzone.classList.remove('drag-over');
+    await handleDataTransferDrop(e.dataTransfer);
+  });
+
+  el.queueList.addEventListener('click', (e) => {
+    const rmBtn = e.target.closest('[data-remove-queue]');
+    if (!rmBtn) return;
+    const idx = Number(rmBtn.dataset.removeQueue);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= state.queuedFiles.length) return;
+    state.queuedFiles.splice(idx, 1);
+    renderQueue();
   });
 
   el.clearQueueBtn.addEventListener('click', () => {
@@ -913,8 +1228,28 @@ function bindEvents() {
     renderQueue();
   });
 
+  el.clearHistoryBtn.addEventListener('click', async () => {
+    el.clearHistoryBtn.disabled = true;
+    try {
+      const res = await fetch('/api/transfers/clear-history', { method: 'POST' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch {
+      showBanner('پاک کردن تاریخچه ناموفق بود.');
+    } finally {
+      el.clearHistoryBtn.disabled = false;
+    }
+  });
+
   // Delegated incoming transfer actions
   el.incomingList.addEventListener('click', async (e) => {
+    const toggleBtn = e.target.closest('[data-toggle-files]');
+    if (toggleBtn) {
+      const id = toggleBtn.dataset.toggleFiles;
+      if (expandedOffers.has(id)) expandedOffers.delete(id);
+      else expandedOffers.add(id);
+      renderTransfers();
+      return;
+    }
     const respondBtn = e.target.closest('[data-respond]');
     if (respondBtn) {
       respondBtn.disabled = true;
@@ -988,6 +1323,14 @@ function bindEvents() {
 
   // Delegated share actions
   el.sharesList.addEventListener('click', async (e) => {
+    const qrBtn = e.target.closest('[data-qr-toggle]');
+    if (qrBtn && !qrBtn.disabled) {
+      const token = qrBtn.dataset.qrToggle;
+      if (expandedQrTokens.has(token)) expandedQrTokens.delete(token);
+      else expandedQrTokens.add(token);
+      renderTransfers();
+      return;
+    }
     const copyBtn = e.target.closest('[data-copy]');
     if (copyBtn && !copyBtn.disabled) {
       const ok = await copyText(copyBtn.dataset.copy);
@@ -1034,8 +1377,25 @@ function bindEvents() {
     }
   });
 
-  el.quitBtn.addEventListener('click', async () => {
-    if (!confirm('پرتاب بسته شود؟ تا اجرای دوباره، فایلی دریافت نمی‌کنید.')) return;
+  function openConfirmQuitModal() {
+    setSettingsOpen(false);
+    el.confirmQuitModal.classList.remove('hidden', 'is-closing');
+    document.body.classList.add('modal-open');
+    requestAnimationFrame(() => el.confirmQuitCancelBtn.focus());
+  }
+
+  function closeConfirmQuitModal() {
+    el.confirmQuitModal.classList.add('hidden');
+    if (modalMode === null) document.body.classList.remove('modal-open');
+  }
+
+  el.confirmQuitCancelBtn.addEventListener('click', closeConfirmQuitModal);
+  el.confirmQuitModal.addEventListener('click', (e) => {
+    if (e.target === el.confirmQuitModal) closeConfirmQuitModal();
+  });
+
+  el.confirmQuitOkBtn.addEventListener('click', async () => {
+    closeConfirmQuitModal();
     isShuttingDown = true;
     eventSource?.close();
     eventSource = null;
@@ -1043,6 +1403,8 @@ function bindEvents() {
     document.body.classList.remove('modal-open');
     document.body.innerHTML = '<div class="closed-screen"><h2>پرتاب بسته شد</h2><p class="muted">برای اجرای دوباره، partab.exe را باز کنید.</p></div>';
   });
+
+  el.quitBtn.addEventListener('click', openConfirmQuitModal);
 
   el.installAppBtn.addEventListener('click', async () => {
     if (!deferredInstall) return;

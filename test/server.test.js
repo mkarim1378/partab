@@ -127,6 +127,51 @@ test('Partab server serves UI, proxies P2P offer/upload, and serves/cleans share
     assert.equal(dlFile.status, 200);
     assert.deepEqual(Buffer.from(await dlFile.arrayBuffer()), payload);
 
+    // 4b. Multi-file share page & streaming ZIP archive
+    const share2Res = await fetch(`http://127.0.0.1:${instA.port}/api/shares`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        files: [
+          { name: 'one.txt', relativePath: 'dir/one.txt', size: 5 },
+          { name: 'two.txt', relativePath: 'dir/two.txt', size: 6 },
+        ],
+      }),
+    });
+    const share2 = await share2Res.json();
+    await fetch(`http://127.0.0.1:${instA.port}/api/shares/${share2.token}/files/0`, { method: 'POST', body: 'hello' });
+    await fetch(`http://127.0.0.1:${instA.port}/api/shares/${share2.token}/files/1`, { method: 'POST', body: 'world!' });
+    const dlPage2 = await fetch(`http://127.0.0.1:${instA.port}/d/${share2.token}`);
+    assert.match(await dlPage2.text(), /\/zip/);
+
+    const zipRes = await fetch(`http://127.0.0.1:${instA.port}/d/${share2.token}/zip`);
+    assert.equal(zipRes.status, 200);
+    assert.equal(zipRes.headers.get('content-type'), 'application/zip');
+    const zipBuf = Buffer.from(await zipRes.arrayBuffer());
+    assert.equal(zipBuf.subarray(0, 4).toString('hex'), '504b0304'); // PK\x03\x04
+    assert.ok(zipBuf.includes(Buffer.from('dir/one.txt')));
+    assert.ok(zipBuf.includes(Buffer.from('hello')));
+    assert.ok(zipBuf.includes(Buffer.from('world!')));
+    assert.ok(zipBuf.includes(Buffer.from([0x50, 0x4b, 0x01, 0x02]))); // Central Directory
+    assert.ok(zipBuf.includes(Buffer.from([0x50, 0x4b, 0x05, 0x06]))); // EOCD
+    await fetch(`http://127.0.0.1:${instA.port}/api/shares/${share2.token}`, { method: 'DELETE' });
+
+    // 4c. Clear history clears completed transfers
+    assert.ok(instA.transfers.outgoingTransfers.size > 0);
+    const clearRes = await fetch(`http://127.0.0.1:${instA.port}/api/transfers/clear-history`, { method: 'POST' });
+    assert.equal(clearRes.status, 200);
+    assert.equal(instA.transfers.outgoingTransfers.size, 0);
+
+    // 4d. Offline QR SVG generator script serves and renders valid SVG
+    const qrJsRes = await fetch(`http://127.0.0.1:${instA.port}/qr.js`);
+    assert.equal(qrJsRes.status, 200);
+    const qrSource = await qrJsRes.text();
+    const qrCtx = { TextEncoder };
+    new Function('globalThis', qrSource)(qrCtx);
+    const qrSvg = qrCtx.renderPartabQrSvg('http://192.168.1.25:41235/d/abcd1234');
+    assert.match(qrSvg, /^<svg /);
+    assert.match(qrSvg, /<\/svg>$/);
+
     const delRes = await fetch(`http://127.0.0.1:${instA.port}/api/shares/${share.token}`, { method: 'DELETE' });
     assert.equal(delRes.status, 200);
   } finally {
@@ -384,6 +429,8 @@ test('non-local LAN requests are blocked from local-only management routes', asy
       ['POST', '/api/shares'],
       ['POST', '/api/shares/abc/files/0'],
       ['DELETE', '/api/shares/abc'],
+      ['POST', '/api/transfers/clear-history'],
+      ['POST', '/api/open-downloads'],
     ]) {
       const res = await invokeAsRemote(method, route);
       assert.equal(res.status, 403, `${method} ${route} must reject non-local IP`);

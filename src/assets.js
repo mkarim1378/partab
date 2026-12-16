@@ -7,6 +7,7 @@ export const PUBLIC_ASSETS = {
   '/offline.html': 'offline.html',
   '/styles.css': 'styles.css',
   '/app.js': 'app.js',
+  '/qr.js': 'qr.js',
   '/sw.js': 'sw.js',
   '/manifest.webmanifest': 'manifest.webmanifest',
   '/fonts/Vazirmatn-wght.woff2': 'fonts/Vazirmatn-wght.woff2',

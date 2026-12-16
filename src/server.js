@@ -12,6 +12,7 @@ import { STREAM_HIGH_WATER_MARK } from './config.js';
 import { ensureWindowsFirewall } from './firewall.js';
 import { getLocalLanInterfaces, getPrimaryLanIp } from './network.js';
 import { requestJson, serveFileWithRange } from './transfer.js';
+import { streamStoreZip } from './zip.js';
 
 const PUBLIC_DIR = import.meta.url
   ? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public')
@@ -76,6 +77,21 @@ function revealInFileManager(filePath) {
   } else {
     child = spawn('xdg-open', [path.dirname(filePath)], opts);
   }
+  child.on('error', () => {});
+  child.unref();
+}
+
+/**
+ * Open a directory in the OS file manager (never executes files).
+ */
+function openDirectoryInFileManager(dirPath) {
+  const opts = { detached: true, stdio: 'ignore' };
+  const cmd = process.platform === 'win32'
+    ? 'explorer.exe'
+    : process.platform === 'darwin'
+      ? 'open'
+      : 'xdg-open';
+  const child = spawn(cmd, [dirPath], opts);
   child.on('error', () => {});
   child.unref();
 }
@@ -560,6 +576,17 @@ export function createPartabServer({ config, discovery, transfers, firewallState
         return;
       }
 
+      if (req.method === 'POST' && pathname === '/api/open-downloads') {
+        if (!isLocalRequest(req.socket?.remoteAddress)) {
+          sendJson(res, 403, { error: 'Only available on this computer' });
+          return;
+        }
+        await fsp.mkdir(transfers.downloadDir, { recursive: true });
+        openDirectoryInFileManager(transfers.downloadDir);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
       const uploadMatch = /^\/api\/upload\/([^/]+)\/(\d+)$/.exec(pathname);
       if (req.method === 'POST' && uploadMatch) {
         const offer = transfers.incomingOffers.get(uploadMatch[1]);
@@ -650,29 +677,59 @@ export function createPartabServer({ config, discovery, transfers, firewallState
         const share = transfers.shares.get(sharePageMatch[1]);
         if (!share) {
           res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end('<h2>لینک منقضی شده یا وجود ندارد</h2>');
+          res.end('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><body style="background:#080d1a;color:#e2e8f0;font-family:system-ui,sans-serif;text-align:center;padding:64px 16px;"><h2>لینک منقضی شده یا وجود ندارد</h2></body></html>');
           return;
         }
+        const totalSize = share.files.reduce((acc, f) => acc + (Number(f.size) || 0), 0);
+        const readyCount = share.files.filter((f) => f.ready).length;
+        const allReady = share.files.length > 0 && readyCount === share.files.length;
         const rows = share.files
           .map(
             (f) =>
-              `<li style="display:flex;justify-content:space-between;align-items:center;padding:12px;border-bottom:1px solid #2a3346;">
-                <div><strong>${escapeHtml(f.relativePath)}</strong><div style="font-size:12px;color:#94a3b8">${formatBytes(f.size)}</div></div>
-                <a href="/d/${escapeHtml(share.token)}/${f.index}" style="background:#38bdf8;color:#0f172a;padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:700;">دانلود</a>
+              `<li style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid #2a3346;">
+                <div style="min-width:0;overflow-wrap:anywhere;"><strong dir="ltr">${escapeHtml(f.relativePath)}</strong><div style="font-size:12px;color:#94a3b8">${formatBytes(f.size)}</div></div>
+                ${f.ready
+                  ? `<a href="/d/${escapeHtml(share.token)}/${f.index}" style="flex-shrink:0;background:#38bdf8;color:#062238;padding:8px 14px;border-radius:9px;text-decoration:none;font-weight:700;font-size:13px;">دانلود</a>`
+                  : `<span style="flex-shrink:0;color:#fbbf24;font-size:12px;">در حال آماده‌سازی...</span>`
+                }
               </li>`
           )
           .join('');
-        const html = `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>پرتاب — دانلود فایل</title>
-        <style>@font-face{font-family:'Vazirmatn';src:url('/fonts/Vazirmatn-wght.woff2') format('woff2');font-weight:100 900;font-display:swap}</style></head>
-        <body style="margin:0;background:#0b1120;color:#e2e8f0;font-family:Vazirmatn,system-ui,Segoe UI,sans-serif;display:flex;justify-content:center;padding:32px 16px;">
-          <div style="width:100%;max-width:640px;background:#111827;border:1px solid #1e293b;border-radius:16px;padding:24px;">
-            <h1 style="margin:0 0 8px;font-size:22px;">🚀 پرتاب (Partab)</h1>
-            <p style="margin:0 0 18px;color:#94a3b8;font-size:14px;">انتقال مستقیم در شبکه داخلی (بدون مصرف اینترنت)</p>
+        const zipBtn = allReady && share.files.length > 1
+          ? `<a href="/d/${escapeHtml(share.token)}/zip" style="display:inline-block;margin-bottom:14px;background:#34d399;color:#052e22;padding:10px 16px;border-radius:10px;text-decoration:none;font-weight:700;font-size:13px;">دانلود همه به‌صورت ZIP (${formatBytes(totalSize)})</a>`
+          : '';
+        const pendingNotice = !allReady
+          ? `<p style="margin:0 0 14px;padding:10px 12px;border-radius:10px;background:rgba(251,191,36,.12);border:1px solid rgba(251,191,36,.3);color:#fde68a;font-size:13px;">فایل‌ها در حال آماده‌سازی توسط فرستنده هستند (${readyCount}/${share.files.length})...</p>`
+          : '';
+        const html = `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${!allReady ? '<meta http-equiv="refresh" content="2">' : ''}<title>پرتاب — دانلود فایل</title>
+        <style>@font-face{font-family:'Vazirmatn';src:url('/fonts/Vazirmatn-wght.woff2') format('woff2-variations'),url('/fonts/Vazirmatn-wght.woff2') format('woff2');font-weight:100 900;font-display:swap}</style></head>
+        <body style="margin:0;background:#080d1a;color:#f1f5f9;font-family:Vazirmatn,system-ui,Segoe UI,sans-serif;display:flex;justify-content:center;padding:32px 16px;">
+          <div style="width:100%;max-width:640px;background:#0f172a;border:1px solid #1e293b;border-radius:18px;padding:24px;">
+            <h1 style="margin:0 0 6px;font-size:22px;">پرتاب (Partab)</h1>
+            <p style="margin:0 0 16px;color:#94a3b8;font-size:13px;">انتقال مستقیم در شبکه داخلی (بدون اینترنت) • ${share.files.length} فایل (${formatBytes(totalSize)})</p>
+            ${pendingNotice}${zipBtn}
             <ul style="list-style:none;margin:0;padding:0;border:1px solid #2a3346;border-radius:12px;overflow:hidden;">${rows}</ul>
           </div>
         </body></html>`;
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end(html);
+        return;
+      }
+
+      const shareZipMatch = /^\/d\/([^/]+)\/zip$/.exec(pathname);
+      if (req.method === 'GET' && shareZipMatch) {
+        const share = transfers.shares.get(shareZipMatch[1]);
+        if (!share || share.files.length === 0 || !share.files.every((f) => f.ready)) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Share archive not ready or not found');
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'application/zip',
+          'Content-Disposition': `attachment; filename="partab-${share.token}.zip"`,
+          'Cache-Control': 'no-store',
+        });
+        await streamStoreZip(res, share.files);
         return;
       }
 

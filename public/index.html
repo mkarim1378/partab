@@ -45,11 +45,16 @@
           <div id="settingsPopover" class="settings-popover hidden" role="dialog" aria-label="تنظیمات پرتاب">
             <div class="popover-section">
               <span class="popover-label">نشانی شبکه</span>
-              <span id="myAddressBadge" class="popover-value" dir="ltr">...</span>
+              <div class="popover-row-inline">
+                <span id="myAddressBadge" class="popover-value" dir="ltr">...</span>
+                <button id="copyAddressBtn" class="btn btn-ghost btn-xs" type="button">کپی</button>
+              </div>
+              <div id="interfacesList" class="interfaces-list hidden" dir="ltr"></div>
             </div>
             <div class="popover-section">
               <span class="popover-label">مسیر ذخیره</span>
               <span id="downloadDirText" class="popover-value saved-path" dir="ltr">...</span>
+              <button id="openDownloadsBtn" class="btn btn-secondary btn-sm popover-action" type="button">باز کردن پوشه دانلود</button>
             </div>
             <label id="autostartRow" class="toggle-row hidden">
               <span>اجرای خودکار با ویندوز</span>
@@ -58,6 +63,14 @@
                 <span class="toggle-track"></span>
               </span>
             </label>
+            <label class="toggle-row">
+              <span>صدای اعلان درخواست جدید</span>
+              <span class="toggle-switch">
+                <input id="soundToggle" type="checkbox" checked />
+                <span class="toggle-track"></span>
+              </span>
+            </label>
+            <button id="notifBtn" class="btn btn-secondary btn-sm popover-action hidden" type="button">فعال‌سازی اعلان دسکتاپ</button>
             <button id="installAppBtn" class="btn btn-secondary btn-sm popover-action hidden" type="button">نصب اپلیکیشن پرتاب</button>
           </div>
         </div>
@@ -86,7 +99,10 @@
           <h2>هم‌تیمی‌ها</h2>
           <span id="peerCountBadge" class="badge">0 آنلاین</span>
         </div>
-        <div id="peersList" class="peers-list"></div>
+        <div id="peerSearchWrap" class="peer-search-wrap hidden">
+          <input id="peerSearchInput" type="text" placeholder="جستجوی هم‌تیمی (نام یا IP)..." autocomplete="off" />
+        </div>
+        <div id="peersList" class="peers-list" role="listbox" aria-label="فهرست هم‌تیمی‌ها"></div>
       </section>
 
       <section class="panel send-panel">
@@ -95,7 +111,7 @@
           <span id="selectedPeerLabel" class="badge badge-muted">هم‌تیمی انتخاب نشده</span>
         </div>
 
-        <div id="dropzone" class="dropzone" tabindex="0">
+        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="فایل یا پوشه را اینجا رها کنید یا برای انتخاب کلیک کنید">
           <div class="dropzone-icon" aria-hidden="true">
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -129,6 +145,7 @@
     <section id="transfersPanel" class="panel transfers-panel hidden">
       <div class="panel-header">
         <h2>انتقال‌ها و لینک‌ها</h2>
+        <button id="clearHistoryBtn" class="btn btn-ghost btn-sm hidden" type="button">پاک کردن تاریخچه</button>
       </div>
 
       <div class="transfers-grid">
@@ -168,6 +185,22 @@
     </form>
   </div>
 
+  <div id="windowDropOverlay" class="window-drop-overlay hidden" aria-hidden="true">
+    <div class="window-drop-card">فایل‌ها یا پوشه‌ها را اینجا رها کنید تا به صف ارسال اضافه شوند</div>
+  </div>
+
+  <div id="confirmQuitModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirmQuitTitle">
+    <div class="modal-card">
+      <h2 id="confirmQuitTitle" class="modal-title">خروج از پرتاب</h2>
+      <p class="modal-subtitle">با بستن برنامه، تا اجرای دوباره امکان دریافت فایل نخواهید داشت.</p>
+      <div class="modal-actions">
+        <button id="confirmQuitCancelBtn" class="btn btn-ghost" type="button">انصراف</button>
+        <button id="confirmQuitOkBtn" class="btn btn-danger" type="button">بستن پرتاب</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/qr.js"></script>
   <script src="/app.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
