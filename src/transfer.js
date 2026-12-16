@@ -11,6 +11,46 @@ import { STREAM_HIGH_WATER_MARK } from './config.js';
 const INVALID_WIN_CHARS = /[<>:"|?*\x00-\x1f]/g;
 const ACTIVE_INCOMING = new Set(['pending', 'accepted', 'transferring']);
 const ACTIVE_OUTGOING = new Set(['waiting_accept', 'transferring']);
+const PART_FILE_SUFFIX_RE = /\.partab-[^.]+\.part$/;
+const MAX_ENDED_HISTORY = 50;
+
+/**
+ * Find a non-colliding file path by appending " (1)", " (2)", ... if target already exists.
+ */
+async function resolveUniquePath(targetPath) {
+  const parsed = path.parse(targetPath);
+  for (let i = 0; ; i++) {
+    const candidate = i === 0
+      ? targetPath
+      : path.join(parsed.dir, `${parsed.name} (${i})${parsed.ext}`);
+    try {
+      await fsp.lstat(candidate);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') return candidate;
+      throw err;
+    }
+  }
+}
+
+/**
+ * Remove orphaned *.partab-*.part temp files inside downloadDir from crashed runs.
+ */
+async function removeOrphanedPartFiles(dir) {
+  let entries;
+  try {
+    entries = await fsp.readdir(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      await removeOrphanedPartFiles(full);
+    } else if (entry.isFile() && PART_FILE_SUFFIX_RE.test(entry.name)) {
+      await fsp.rm(full, { force: true }).catch(() => {});
+    }
+  }
+}
 
 /**
  * Sanitize a relative file path to prevent directory traversal and illegal characters.
@@ -282,10 +322,56 @@ export class TransferManager extends EventEmitter {
   }
 
   /**
-   * Ensure the target download folder exists.
+   * Ensure the target download folder exists and clean orphaned staging/temp files.
    */
   async init() {
     await fsp.mkdir(this.downloadDir, { recursive: true });
+    await fsp.rm(path.join(this.downloadDir, '.partab-shares'), { recursive: true, force: true }).catch(() => {});
+    await removeOrphanedPartFiles(this.downloadDir);
+  }
+
+  /**
+   * Remove all staged share directories on graceful shutdown.
+   */
+  async cleanup() {
+    const tokens = Array.from(this.shares.keys());
+    await Promise.all(tokens.map((token) => this.deleteShare(token).catch(() => {})));
+  }
+
+  _pruneMap(map, activeSet, maxEnded = MAX_ENDED_HISTORY) {
+    const ended = [];
+    for (const [id, item] of map.entries()) {
+      if (!activeSet.has(item.status)) {
+        ended.push([id, item.completedAt || item.createdAt || 0]);
+      }
+    }
+    if (ended.length <= maxEnded) return;
+    ended.sort((a, b) => a[1] - b[1]);
+    const excess = ended.length - maxEnded;
+    for (let i = 0; i < excess; i++) {
+      map.delete(ended[i][0]);
+    }
+  }
+
+  /**
+   * Remove completed/canceled/failed/rejected/expired transfer history entries.
+   */
+  clearCompletedHistory() {
+    let changed = false;
+    for (const [id, offer] of this.incomingOffers.entries()) {
+      if (!ACTIVE_INCOMING.has(offer.status)) {
+        this.incomingOffers.delete(id);
+        changed = true;
+      }
+    }
+    for (const [id, transfer] of this.outgoingTransfers.entries()) {
+      if (!ACTIVE_OUTGOING.has(transfer.status)) {
+        this.outgoingTransfers.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) this.emit('state', this.getSnapshot());
+    return changed;
   }
 
   /**
@@ -339,6 +425,7 @@ export class TransferManager extends EventEmitter {
     };
 
     this.incomingOffers.set(id, offer);
+    this._pruneMap(this.incomingOffers, ACTIVE_INCOMING);
     this.emit('state', this.getSnapshot());
     return offer;
   }
@@ -428,6 +515,8 @@ export class TransferManager extends EventEmitter {
 
     const { target } = resolveSafeDestination(this.downloadDir, fileEntry.relativePath);
     await fsp.mkdir(path.dirname(target), { recursive: true });
+    const tempSuffix = crypto.randomBytes(4).toString('hex');
+    const tempPath = `${target}.partab-${tempSuffix}.part`;
 
     const hash = crypto.createHash('sha256');
     let lastEmit = Date.now();
@@ -455,12 +544,12 @@ export class TransferManager extends EventEmitter {
     streams.add(readable);
     this._incomingStreams.set(offerId, streams);
 
-    const writeStream = fs.createWriteStream(target, { highWaterMark: STREAM_HIGH_WATER_MARK });
+    const writeStream = fs.createWriteStream(tempPath, { highWaterMark: STREAM_HIGH_WATER_MARK });
     try {
       await pipeline(readable, meter, writeStream);
     } catch (err) {
-      // Drop the partial file; a canceled or broken upload must not look like a real file.
-      await fsp.rm(target, { force: true }).catch(() => {});
+      // Drop only the partial temp file; never touch an existing completed file with the same name.
+      await fsp.rm(tempPath, { force: true }).catch(() => {});
       if (offer.status === 'canceled') {
         fileEntry.status = 'canceled';
         throw new Error('Transfer canceled');
@@ -476,9 +565,14 @@ export class TransferManager extends EventEmitter {
       if (streams.size === 0) this._incomingStreams.delete(offerId);
     }
 
+    const finalPath = await resolveUniquePath(target);
+    await fsp.rename(tempPath, finalPath);
+
     fileEntry.status = 'completed';
     fileEntry.sha256 = hash.digest('hex');
-    fileEntry.savedPath = target;
+    fileEntry.savedPath = finalPath;
+    fileEntry.name = path.basename(finalPath);
+    fileEntry.relativePath = path.relative(this.downloadDir, finalPath).replace(/\\/g, '/');
 
     const allDone = offer.files.every((f) => f.status === 'completed');
     if (allDone && offer.status === 'transferring') {
@@ -521,6 +615,7 @@ export class TransferManager extends EventEmitter {
       error: null,
     };
     this.outgoingTransfers.set(transferId, record);
+    this._pruneMap(this.outgoingTransfers, ACTIVE_OUTGOING);
     this.emit('state', this.getSnapshot());
     return record;
   }
@@ -607,11 +702,12 @@ export class TransferManager extends EventEmitter {
   }
 
   /**
-   * Update progress when proxying a browser upload to a peer.
+   * Update progress when proxying a browser upload to a peer (throttled for SSE efficiency).
    */
   recordOutgoingProxyBytes(transferId, fileIndex, bytes, done = false) {
     const transfer = this.outgoingTransfers.get(transferId);
     if (!transfer || !ACTIVE_OUTGOING.has(transfer.status)) return;
+    const wasWaiting = transfer.status === 'waiting_accept';
     if (!transfer.startedAt) transfer.startedAt = Date.now();
     transfer.status = 'transferring';
 
@@ -621,14 +717,19 @@ export class TransferManager extends EventEmitter {
       f.status = done ? 'completed' : 'transferring';
     }
     transfer.transferredBytes += bytes;
-    const elapsedSec = Math.max(0.001, (Date.now() - transfer.startedAt) / 1000);
+    const now = Date.now();
+    const elapsedSec = Math.max(0.001, (now - transfer.startedAt) / 1000);
     transfer.speedBps = Math.round(transfer.transferredBytes / elapsedSec);
 
     if (done && transfer.files.every((entry) => entry.status === 'completed')) {
       transfer.status = 'completed';
-      transfer.completedAt = Date.now();
+      transfer.completedAt = now;
     }
-    this.emit('state', this.getSnapshot());
+
+    if (done || wasWaiting || !transfer._lastProxyEmit || now - transfer._lastProxyEmit >= 120) {
+      transfer._lastProxyEmit = now;
+      this.emit('state', this.getSnapshot());
+    }
   }
 
   /**

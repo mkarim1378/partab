@@ -4,9 +4,11 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import sea from 'node:sea';
+import { Transform } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { MIME_TYPES, PUBLIC_ASSETS } from './assets.js';
 import { isAutostartSupported, setAutostart } from './autostart.js';
+import { STREAM_HIGH_WATER_MARK } from './config.js';
 import { ensureWindowsFirewall } from './firewall.js';
 import { getLocalLanInterfaces, getPrimaryLanIp } from './network.js';
 import { requestJson, serveFileWithRange } from './transfer.js';
@@ -351,10 +353,17 @@ export function createPartabServer({ config, discovery, transfers, firewallState
         try {
           await new Promise((resolve, reject) => {
             let settled = false;
+            let meter = null;
             const fail = (err) => {
               if (settled) return;
               settled = true;
-              req.unpipe(upstream);
+              if (meter) {
+                req.unpipe(meter);
+                meter.unpipe(upstream);
+                if (!meter.destroyed) meter.destroy();
+              } else {
+                req.unpipe(upstream);
+              }
               req.resume();
               if (!upstream.destroyed) upstream.destroy();
               reject(err);
@@ -395,16 +404,22 @@ export function createPartabServer({ config, discovery, transfers, firewallState
               }
             );
 
+            meter = new Transform({
+              highWaterMark: STREAM_HIGH_WATER_MARK,
+              transform(chunk, _enc, cb) {
+                transfers.recordOutgoingProxyBytes(transferId, fileIndex, chunk.length, false);
+                cb(null, chunk);
+              },
+            });
+
             transfers.trackOutgoingRequest(transferId, upstream);
             upstream.on('error', fail);
+            meter.on('error', fail);
             req.on('close', () => {
               if (!req.complete) fail(new Error('Upload aborted by browser'));
             });
-            req.on('data', (chunk) => {
-              transfers.recordOutgoingProxyBytes(transferId, fileIndex, chunk.length, false);
-            });
             req.on('error', fail);
-            req.pipe(upstream);
+            req.pipe(meter).pipe(upstream);
           });
         } catch (err) {
           if (proxied && !proxied._canceling && proxied.status !== 'canceled' && proxied.status !== 'completed') {
@@ -530,6 +545,16 @@ export function createPartabServer({ config, discovery, transfers, firewallState
           return;
         }
         transfers.cancelOutgoing(transfer.id, 'receiver');
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/transfers/clear-history') {
+        if (!isLocalRequest(req.socket?.remoteAddress)) {
+          sendJson(res, 403, { error: 'Only available on this computer' });
+          return;
+        }
+        transfers.clearCompletedHistory();
         sendJson(res, 200, { ok: true });
         return;
       }

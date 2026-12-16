@@ -133,6 +133,58 @@ test('TransferManager streams files over HTTP with SHA-256 verification and shar
     const timedStatus = await receiver.waitForDecision(timedOffer.id, 30);
     assert.equal(timedStatus, 'expired');
     assert.equal(receiver.incomingOffers.get(timedOffer.id).status, 'expired');
+
+    // Verify collision-safe naming and preserving existing file on cancel
+    const existingFile = path.join(receiverDir, 'doc.txt');
+    await fsp.writeFile(existingFile, 'ORIGINAL_CONTENT');
+
+    const dupOffer = receiver.createIncomingOffer({
+      offerId: 'collision-1',
+      sender: { name: 'Peer', ip: '127.0.0.1' },
+      files: [{ name: 'doc.txt', relativePath: 'doc.txt', size: 11 }],
+    });
+    receiver.respondToOffer(dupOffer.id, true);
+    const { Readable } = await import('node:stream');
+    const savedDup = await receiver.receiveFileStream(dupOffer.id, 0, Readable.from(['NEW_CONTENT']));
+    assert.equal(savedDup.name, 'doc (1).txt');
+    assert.equal(await fsp.readFile(existingFile, 'utf8'), 'ORIGINAL_CONTENT');
+    assert.equal(await fsp.readFile(path.join(receiverDir, 'doc (1).txt'), 'utf8'), 'NEW_CONTENT');
+
+    // Cancel mid-transfer with same filename must NOT delete existingFile
+    const cancelOffer = receiver.createIncomingOffer({
+      offerId: 'collision-cancel',
+      sender: { name: 'Peer', ip: '127.0.0.1' },
+      files: [{ name: 'doc.txt', relativePath: 'doc.txt', size: 100 }],
+    });
+    receiver.respondToOffer(cancelOffer.id, true);
+    const slowStream = new Readable({
+      read() {
+        this.push(Buffer.from('partial'));
+        setTimeout(() => receiver.cancelIncoming(cancelOffer.id, 'receiver'), 10);
+      },
+    });
+    await assert.rejects(() => receiver.receiveFileStream(cancelOffer.id, 0, slowStream), /canceled/i);
+    assert.equal(await fsp.readFile(existingFile, 'utf8'), 'ORIGINAL_CONTENT');
+
+    // Verify init() cleans orphaned .partab-shares and .part files
+    const orphanShareDir = path.join(receiverDir, '.partab-shares', 'stale123');
+    const orphanPart = path.join(receiverDir, 'doc.txt.partab-deadbeef.part');
+    await fsp.mkdir(orphanShareDir, { recursive: true });
+    await fsp.writeFile(path.join(orphanShareDir, 'x.bin'), '123');
+    await fsp.writeFile(orphanPart, '456');
+    await receiver.init();
+    await assert.rejects(fsp.stat(path.join(receiverDir, '.partab-shares')));
+    await assert.rejects(fsp.stat(orphanPart));
+
+    // Verify clearCompletedHistory removes ended records while keeping active ones
+    const activeOffer = receiver.createIncomingOffer({
+      offerId: 'still-pending',
+      sender: { name: 'Peer', ip: '127.0.0.1' },
+      files: [{ name: 'p.txt', size: 5 }],
+    });
+    receiver.clearCompletedHistory();
+    assert.equal(receiver.incomingOffers.has(activeOffer.id), true);
+    assert.equal(receiver.incomingOffers.has('collision-1'), false);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await fsp.rm(tmpRoot, { recursive: true, force: true });

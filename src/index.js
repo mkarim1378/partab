@@ -117,6 +117,7 @@ async function main() {
     shuttingDown = true;
     console.log('Shutting down.');
     await discovery.stop().catch(() => {});
+    await transfers.cleanup().catch(() => {});
     server.close(() => process.exit(0));
     server.closeAllConnections?.();
     setTimeout(() => process.exit(0), 2000).unref();
