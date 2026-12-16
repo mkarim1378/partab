@@ -169,6 +169,14 @@ h1 {
   animation: pulseRing 2.4s var(--ease-out) infinite;
 }
 
+.status-dot.is-offline {
+  background: var(--danger);
+}
+
+.status-dot.is-offline::after {
+  border-color: var(--danger);
+}
+
 .icon-btn {
   width: 36px;
   height: 36px;
@@ -816,7 +824,21 @@ a.btn {
   margin: auto 0;
 }
 
-/* Firewall Banner & Status Toast */
+/* Firewall Banner, Connection Banner & Status Toast */
+.connection-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  padding: 11px 15px;
+  border-radius: 14px;
+  background: rgba(248, 113, 113, 0.12);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  color: #fecaca;
+  animation: fadeSlideDown 0.3s var(--ease-out) both;
+}
+
 .firewall-banner {
   display: flex;
   justify-content: space-between;

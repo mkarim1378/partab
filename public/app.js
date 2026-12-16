@@ -8,7 +8,9 @@ const state = {
 
 const el = {
   nameChipBtn: document.getElementById('nameChipBtn'),
+  myStatusDot: document.querySelector('#nameChipBtn .status-dot'),
   myNameDisplay: document.getElementById('myNameDisplay'),
+  connectionBanner: document.getElementById('connectionBanner'),
   settingsBtn: document.getElementById('settingsBtn'),
   settingsPopover: document.getElementById('settingsPopover'),
   myAddressBadge: document.getElementById('myAddressBadge'),
@@ -72,6 +74,33 @@ function escapeHtml(str) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+async function copyText(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to execCommand fallback (e.g. non-HTTPS LAN origins).
+    }
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  ta.style.pointerEvents = 'none';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  ta.remove();
+  return ok;
 }
 
 let toastTimer = null;
@@ -379,7 +408,8 @@ function peerLabel(p) {
 
 function canceledNote(item, selfRole) {
   if (item.status !== 'canceled' || !item.canceledBy) return '';
-  return item.canceledBy === selfRole ? 'توسط شما لغو شد' : `توسط ${selfRole === 'receiver' ? 'فرستنده' : 'گیرنده'} لغو شد`;
+  const text = item.canceledBy === selfRole ? 'توسط شما لغو شد' : `توسط ${selfRole === 'receiver' ? 'فرستنده' : 'گیرنده'} لغو شد`;
+  return ` • ${text}`;
 }
 
 function updateTransferCardStatus(card, status, pct, metaHtml, actionsHtml, receivedHtml) {
@@ -458,8 +488,10 @@ function renderTransfers() {
       return card;
     },
     (card, offer) => {
-      const pct = offer.totalBytes > 0 ? Math.min(100, Math.round((offer.transferredBytes / offer.totalBytes) * 100)) : 0;
-      const metaHtml = `<span dir="ltr">${pct}% • ${formatSpeed(offer.speedBps)}</span> ${canceledNote(offer, 'receiver')}${offer.error ? ' • ' + escapeHtml(offer.error) : ''}`;
+      const pct = offer.totalBytes > 0
+        ? Math.min(100, Math.round((offer.transferredBytes / offer.totalBytes) * 100))
+        : (offer.status === 'completed' ? 100 : 0);
+      const metaHtml = `<span dir="ltr">${pct}% • ${formatSpeed(offer.speedBps)}</span>${canceledNote(offer, 'receiver')}${offer.error ? ' • ' + escapeHtml(offer.error) : ''}`;
       const actionsHtml = offer.status === 'pending'
         ? `<div class="card-actions">
              <button class="btn btn-accent btn-sm" data-respond="${escapeHtml(offer.id)}" data-accept="1">تایید و دریافت</button>
@@ -493,10 +525,12 @@ function renderTransfers() {
       return card;
     },
     (card, tr) => {
-      const pct = tr.totalBytes > 0 ? Math.min(100, Math.round((tr.transferredBytes / tr.totalBytes) * 100)) : 0;
+      const pct = tr.totalBytes > 0
+        ? Math.min(100, Math.round((tr.transferredBytes / tr.totalBytes) * 100))
+        : (tr.status === 'completed' ? 100 : 0);
       const peerTitle = card.querySelector('.js-peer-title');
       if (peerTitle) peerTitle.innerHTML = `به: ${peerLabel(tr.peer)}`;
-      const metaHtml = `<span dir="ltr">${pct}% • ${formatSpeed(tr.speedBps)}</span> ${canceledNote(tr, 'sender')}${tr.error && tr.status !== 'canceled' ? ' • ' + escapeHtml(tr.error) : ''}`;
+      const metaHtml = `<span dir="ltr">${pct}% • ${formatSpeed(tr.speedBps)}</span>${canceledNote(tr, 'sender')}${tr.error && tr.status !== 'canceled' ? ' • ' + escapeHtml(tr.error) : ''}`;
       const actionsHtml = tr.status === 'waiting_accept' || tr.status === 'transferring'
         ? `<button class="btn btn-danger btn-sm" data-cancel-outgoing="${escapeHtml(tr.id)}">لغو ارسال</button>`
         : '';
@@ -525,10 +559,20 @@ function renderTransfers() {
     },
     (card, sh) => {
       const lanUrl = state.self ? `http://${state.self.ip}:${state.self.port}/d/${sh.token}` : `/d/${sh.token}`;
+      const readyCount = sh.files.filter((f) => f.ready).length;
+      const allReady = sh.files.length > 0 && readyCount === sh.files.length;
       const urlEl = card.querySelector('.js-share-url');
       if (urlEl) urlEl.textContent = lanUrl;
       const copyBtn = card.querySelector('[data-copy]');
-      if (copyBtn) copyBtn.dataset.copy = lanUrl;
+      if (copyBtn) {
+        copyBtn.dataset.copy = lanUrl;
+        copyBtn.disabled = !allReady;
+        if (!allReady) {
+          copyBtn.textContent = `در حال آماده‌سازی (${readyCount}/${sh.files.length})`;
+        } else if (copyBtn.dataset.copied !== '1') {
+          copyBtn.textContent = 'کپی لینک';
+        }
+      }
     }
   );
 }
@@ -561,20 +605,27 @@ async function readEntryRecursively(entry, prefix = '') {
   return [];
 }
 
-// The send in progress, so a cancel (local or from the receiver) can abort the browser upload.
-let activeSend = null;
+// Active sends keyed by transferId so concurrent sends and cancels stay isolated.
+const activeSends = new Map();
 
-function uploadBlob(url, blob) {
+function uploadBlob(url, blob, sendHandle = null) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    if (activeSend) activeSend.xhr = xhr;
+    if (sendHandle) sendHandle.xhr = xhr;
     xhr.onabort = () => reject(new Error('canceled'));
     xhr.open('POST', url, true);
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve(JSON.parse(xhr.responseText || '{}'));
       } else {
-        reject(new Error(xhr.responseText || `HTTP ${xhr.status}`));
+        let msg = xhr.responseText || `HTTP ${xhr.status}`;
+        try {
+          const parsed = JSON.parse(xhr.responseText);
+          if (parsed?.error) msg = parsed.error;
+        } catch {
+          // Keep raw message.
+        }
+        reject(new Error(msg));
       }
     };
     xhr.onerror = () => reject(new Error('Network error during upload'));
@@ -586,14 +637,18 @@ async function sendQueueToSelectedPeer() {
   const peer = getSelectedPeer();
   if (!peer || state.queuedFiles.length === 0) return;
 
-  const filesPayload = state.queuedFiles.map((item) => ({
+  const filesToSend = [...state.queuedFiles];
+  const filesPayload = filesToSend.map((item) => ({
     name: item.file.name,
     relativePath: item.relativePath,
     size: item.file.size,
   }));
 
-  el.sendPeerBtn.disabled = true;
-  el.createShareBtn.disabled = true;
+  state.queuedFiles = [];
+  renderQueue();
+
+  let sendHandle = null;
+  let offerCreated = false;
 
   try {
     showBanner(`در حال ارسال درخواست به ${peer.name}...`, { sticky: true });
@@ -602,9 +657,11 @@ async function sendQueueToSelectedPeer() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ peerIp: peer.ip, peerPort: peer.port, files: filesPayload }),
     });
-    const offerData = await offerRes.json();
+    const offerData = await offerRes.json().catch(() => ({}));
     if (!offerRes.ok) throw new Error(offerData.error || 'خطا در ارسال درخواست');
-    activeSend = {
+
+    offerCreated = true;
+    sendHandle = {
       transferId: offerData.transferId,
       canceled: false,
       xhr: null,
@@ -613,11 +670,14 @@ async function sendQueueToSelectedPeer() {
         this.xhr?.abort();
       },
     };
+    activeSends.set(offerData.transferId, sendHandle);
 
     showBanner(`منتظر تایید ${peer.name}...`, { sticky: true });
     const waitUrl = `/api/peers/wait-offer?peerIp=${encodeURIComponent(peer.ip)}&peerPort=${encodeURIComponent(peer.port)}&offerId=${encodeURIComponent(offerData.offerId)}&transferId=${encodeURIComponent(offerData.transferId)}`;
     const waitRes = await fetch(waitUrl);
-    const waitData = await waitRes.json();
+    const waitData = await waitRes.json().catch(() => ({}));
+    if (!waitRes.ok) throw new Error(waitData.error || 'خطا در دریافت پاسخ هم‌تیمی');
+
     if (waitData.status !== 'accepted') {
       const msg = {
         rejected: 'درخواست توسط گیرنده رد شد.',
@@ -628,27 +688,28 @@ async function sendQueueToSelectedPeer() {
       return;
     }
 
-    for (let i = 0; i < state.queuedFiles.length; i++) {
-      if (activeSend.canceled) throw new Error('canceled');
-      const item = state.queuedFiles[i];
-      showBanner(`در حال پرتاب فایل ${i + 1} از ${state.queuedFiles.length}: ${item.relativePath}`, { sticky: true });
+    for (let i = 0; i < filesToSend.length; i++) {
+      if (sendHandle.canceled) throw new Error('canceled');
+      const item = filesToSend[i];
+      showBanner(`در حال پرتاب فایل ${i + 1} از ${filesToSend.length}: ${item.relativePath}`, { sticky: true });
       const uploadUrl = `/api/peers/proxy-upload?peerIp=${encodeURIComponent(peer.ip)}&peerPort=${encodeURIComponent(peer.port)}&offerId=${encodeURIComponent(offerData.offerId)}&transferId=${encodeURIComponent(offerData.transferId)}&fileIndex=${i}`;
-      await uploadBlob(uploadUrl, item.file);
+      await uploadBlob(uploadUrl, item.file, sendHandle);
     }
 
     showBanner('پرتاب با موفقیت انجام شد ✓');
-    state.queuedFiles = [];
-    renderQueue();
   } catch (err) {
-    const tr = activeSend && (state.transfers.outgoing || []).find((t) => t.id === activeSend.transferId);
-    if (activeSend?.canceled || tr?.status === 'canceled') {
+    if (!offerCreated && state.queuedFiles.length === 0) {
+      state.queuedFiles = filesToSend;
+      renderQueue();
+    }
+    const tr = sendHandle && (state.transfers.outgoing || []).find((t) => t.id === sendHandle.transferId);
+    if (sendHandle?.canceled || tr?.status === 'canceled') {
       showBanner(tr?.canceledBy === 'receiver' ? 'گیرنده دریافت را لغو کرد.' : 'ارسال لغو شد.');
     } else {
       showBanner(`خطا: ${err.message}`);
     }
   } finally {
-    activeSend = null;
-    el.createShareBtn.disabled = false;
+    if (sendHandle) activeSends.delete(sendHandle.transferId);
     renderPeers();
   }
 }
@@ -656,34 +717,42 @@ async function sendQueueToSelectedPeer() {
 async function createShareFromQueue() {
   if (state.queuedFiles.length === 0) return;
 
-  el.sendPeerBtn.disabled = true;
+  const filesToShare = [...state.queuedFiles];
+  state.queuedFiles = [];
+  renderQueue();
   el.createShareBtn.disabled = true;
 
+  let createdToken = null;
   try {
     showBanner('در حال آماده‌سازی لینک شبکه داخلی...', { sticky: true });
     const res = await fetch('/api/shares', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        files: state.queuedFiles.map((item) => ({
+        files: filesToShare.map((item) => ({
           name: item.file.name,
           relativePath: item.relativePath,
           size: item.file.size,
         })),
       }),
     });
-    const share = await res.json();
+    const share = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(share.error || 'خطا در ساخت لینک');
+    createdToken = share.token;
 
-    for (let i = 0; i < state.queuedFiles.length; i++) {
-      showBanner(`آماده‌سازی فایل ${i + 1} از ${state.queuedFiles.length}...`, { sticky: true });
-      await uploadBlob(`/api/shares/${encodeURIComponent(share.token)}/files/${i}`, state.queuedFiles[i].file);
+    for (let i = 0; i < filesToShare.length; i++) {
+      showBanner(`آماده‌سازی فایل ${i + 1} از ${filesToShare.length}...`, { sticky: true });
+      await uploadBlob(`/api/shares/${encodeURIComponent(share.token)}/files/${i}`, filesToShare[i].file);
     }
 
     showBanner('لینک اشتراک آماده است ✓');
-    state.queuedFiles = [];
-    renderQueue();
   } catch (err) {
+    if (createdToken) {
+      await fetch(`/api/shares/${encodeURIComponent(createdToken)}`, { method: 'DELETE' }).catch(() => {});
+    } else if (state.queuedFiles.length === 0) {
+      state.queuedFiles = filesToShare;
+      renderQueue();
+    }
     showBanner(`خطا: ${err.message}`);
   } finally {
     el.createShareBtn.disabled = false;
@@ -812,18 +881,31 @@ function bindEvents() {
   el.dropzone.addEventListener('drop', async (e) => {
     e.preventDefault();
     el.dropzone.classList.remove('drag-over');
-    const items = Array.from(e.dataTransfer?.items || []);
+    // Extract DataTransferItem entries synchronously before the first await clears the list.
+    const rawItems = Array.from(e.dataTransfer?.items || []).map((item) => ({
+      entry: item.webkitGetAsEntry?.() || null,
+      file: item.getAsFile?.() || null,
+    }));
+    const fallbackFiles = rawItems.length === 0 ? Array.from(e.dataTransfer?.files || []) : [];
+
     const collected = [];
-    for (const item of items) {
-      const entry = item.webkitGetAsEntry?.();
-      if (entry) {
-        collected.push(...(await readEntryRecursively(entry)));
-      } else {
-        const file = item.getAsFile?.();
-        if (file) collected.push({ file, relativePath: file.name });
+    let failedCount = 0;
+    for (const item of rawItems) {
+      try {
+        if (item.entry) {
+          collected.push(...(await readEntryRecursively(item.entry)));
+        } else if (item.file) {
+          collected.push({ file: item.file, relativePath: item.file.name });
+        }
+      } catch {
+        failedCount++;
       }
     }
-    addFilesToQueue(collected);
+    for (const file of fallbackFiles) {
+      collected.push({ file, relativePath: file.name });
+    }
+    if (collected.length > 0) addFilesToQueue(collected);
+    if (failedCount > 0) showBanner(`خواندن ${failedCount} مورد از فایل‌های کشیده‌شده ممکن نشد.`);
   });
 
   el.clearQueueBtn.addEventListener('click', () => {
@@ -836,29 +918,51 @@ function bindEvents() {
     const respondBtn = e.target.closest('[data-respond]');
     if (respondBtn) {
       respondBtn.disabled = true;
-      await fetch(`/api/offers/${encodeURIComponent(respondBtn.dataset.respond)}/respond`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ accepted: respondBtn.dataset.accept === '1' }),
-      });
+      try {
+        const res = await fetch(`/api/offers/${encodeURIComponent(respondBtn.dataset.respond)}/respond`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ accepted: respondBtn.dataset.accept === '1' }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+      } catch (err) {
+        respondBtn.disabled = false;
+        showBanner(`خطا در پاسخ به درخواست: ${err.message}`);
+      }
       return;
     }
     const cancelBtn = e.target.closest('[data-cancel-incoming]');
     if (cancelBtn) {
       cancelBtn.disabled = true;
-      await fetch(`/api/offers/${encodeURIComponent(cancelBtn.dataset.cancelIncoming)}/cancel`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      });
+      try {
+        const res = await fetch(`/api/offers/${encodeURIComponent(cancelBtn.dataset.cancelIncoming)}/cancel`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+      } catch (err) {
+        cancelBtn.disabled = false;
+        showBanner(`خطا در لغو دریافت: ${err.message}`);
+      }
       return;
     }
     const revealBtn = e.target.closest('[data-reveal]');
     if (revealBtn) {
-      const res = await fetch(revealBtn.dataset.reveal, { method: 'POST' });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        showBanner(`باز کردن پوشه ممکن نشد: ${data.error || res.status}`);
+      try {
+        const res = await fetch(revealBtn.dataset.reveal, { method: 'POST' });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          showBanner(`باز کردن پوشه ممکن نشد: ${data.error || res.status}`);
+        }
+      } catch (err) {
+        showBanner(`باز کردن پوشه ممکن نشد: ${err.message}`);
       }
     }
   });
@@ -869,38 +973,72 @@ function bindEvents() {
     if (!btn) return;
     btn.disabled = true;
     const id = btn.dataset.cancelOutgoing;
-    await fetch(`/api/transfers/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
-    if (activeSend && activeSend.transferId === id) activeSend.abort();
+    try {
+      const res = await fetch(`/api/transfers/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      activeSends.get(id)?.abort();
+    } catch (err) {
+      btn.disabled = false;
+      showBanner(`خطا در لغو ارسال: ${err.message}`);
+    }
   });
 
   // Delegated share actions
   el.sharesList.addEventListener('click', async (e) => {
     const copyBtn = e.target.closest('[data-copy]');
-    if (copyBtn) {
-      await navigator.clipboard.writeText(copyBtn.dataset.copy);
-      copyBtn.textContent = 'کپی شد ✓';
-      setTimeout(() => {
-        if (copyBtn.isConnected) copyBtn.textContent = 'کپی لینک';
-      }, 1500);
+    if (copyBtn && !copyBtn.disabled) {
+      const ok = await copyText(copyBtn.dataset.copy);
+      if (ok) {
+        copyBtn.dataset.copied = '1';
+        copyBtn.textContent = 'کپی شد ✓';
+        setTimeout(() => {
+          delete copyBtn.dataset.copied;
+          if (copyBtn.isConnected && !copyBtn.disabled) copyBtn.textContent = 'کپی لینک';
+        }, 1500);
+      } else {
+        showBanner('کپی خودکار انجام نشد؛ نشانی را به‌صورت دستی کپی کنید.');
+      }
       return;
     }
     const delBtn = e.target.closest('[data-del-share]');
     if (delBtn) {
       delBtn.disabled = true;
-      await fetch(`/api/shares/${encodeURIComponent(delBtn.dataset.delShare)}`, { method: 'DELETE' });
+      try {
+        const res = await fetch(`/api/shares/${encodeURIComponent(delBtn.dataset.delShare)}`, { method: 'DELETE' });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+      } catch (err) {
+        delBtn.disabled = false;
+        showBanner(`خطا در حذف لینک: ${err.message}`);
+      }
     }
   });
 
   el.autostartToggle.addEventListener('change', async () => {
-    await fetch('/api/settings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ autostart: el.autostartToggle.checked }),
-    });
+    const nextValue = el.autostartToggle.checked;
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ autostart: nextValue }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch {
+      el.autostartToggle.checked = !nextValue;
+      showBanner('ذخیره تنظیم اجرای خودکار ناموفق بود.');
+    }
   });
 
   el.quitBtn.addEventListener('click', async () => {
     if (!confirm('پرتاب بسته شود؟ تا اجرای دوباره، فایلی دریافت نمی‌کنید.')) return;
+    isShuttingDown = true;
+    eventSource?.close();
+    eventSource = null;
     await fetch('/api/shutdown', { method: 'POST' }).catch(() => {});
     document.body.classList.remove('modal-open');
     document.body.innerHTML = '<div class="closed-screen"><h2>پرتاب بسته شد</h2><p class="muted">برای اجرای دوباره، partab.exe را باز کنید.</p></div>';
@@ -933,9 +1071,29 @@ function bindEvents() {
   });
 }
 
+let eventSource = null;
+let isShuttingDown = false;
+
+function setConnectionOffline(offline) {
+  el.connectionBanner?.classList.toggle('hidden', !offline);
+  el.myStatusDot?.classList.toggle('is-offline', offline);
+}
+
 function connectEvents() {
+  eventSource?.close();
   const es = new EventSource('/api/events');
+  eventSource = es;
+
+  es.onopen = () => {
+    setConnectionOffline(false);
+  };
+
+  es.onerror = () => {
+    if (!isShuttingDown) setConnectionOffline(true);
+  };
+
   es.addEventListener('state', (evt) => {
+    setConnectionOffline(false);
     const next = JSON.parse(evt.data);
     state.self = next.self;
     state.peers = next.peers;
@@ -944,9 +1102,10 @@ function connectEvents() {
     renderPeers();
     renderTransfers();
     announceCompletedOffers();
-    if (activeSend && !activeSend.canceled) {
-      const tr = (state.transfers.outgoing || []).find((t) => t.id === activeSend.transferId);
-      if (tr?.status === 'canceled') activeSend.abort();
+    for (const [transferId, handle] of activeSends.entries()) {
+      if (handle.canceled) continue;
+      const tr = (state.transfers.outgoing || []).find((t) => t.id === transferId);
+      if (tr?.status === 'canceled') handle.abort();
     }
   });
 }
