@@ -153,6 +153,8 @@ async function main() {
       cscExe,
       [
         '/nologo',
+        '/codepage:65001',
+        '/utf8output',
         '/target:winexe',
         '/optimize+',
         `/win32icon:${icoPath}`,
@@ -165,17 +167,25 @@ async function main() {
     );
 
     console.log('Step 5/5: Compiling Partab-Setup.exe...');
+    const fontRegular = path.join(ROOT, 'scripts', 'installer', 'Vazirmatn-Regular.ttf');
+    const fontBold = path.join(ROOT, 'scripts', 'installer', 'Vazirmatn-Bold.ttf');
+    const icon512 = path.join(ROOT, 'public', 'icons', 'icon-512.png');
     execFileSync(
       cscExe,
       [
         '/nologo',
+        '/codepage:65001',
+        '/utf8output',
         '/target:winexe',
         '/optimize+',
         `/win32icon:${icoPath}`,
         `/out:${SETUP_EXE}`,
         `/resource:${gzPath},partab.exe.gz`,
         `/resource:${icoPath},partab.ico`,
+        `/resource:${icon512},icon-512.png`,
         `/resource:${uninstallExe},uninstall.exe`,
+        `/resource:${fontRegular},Vazirmatn-Regular.ttf`,
+        `/resource:${fontBold},Vazirmatn-Bold.ttf`,
         '/r:System.dll',
         '/r:System.Drawing.dll',
         '/r:System.Windows.Forms.dll',

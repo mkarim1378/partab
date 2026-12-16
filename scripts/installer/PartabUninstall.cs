@@ -26,10 +26,7 @@ namespace PartabInstaller
                 using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse()) { }
                 Thread.Sleep(700);
             }
-            catch
-            {
-                // Not running or already closed.
-            }
+            catch { }
 
             Process[] procs = Process.GetProcessesByName("partab");
             for (int i = 0; i < procs.Length; i++)
@@ -37,18 +34,16 @@ namespace PartabInstaller
                 Process p = procs[i];
                 try
                 {
-                    string procPath = p.MainModule != null ? p.MainModule.FileName : "";
-                    if (string.IsNullOrEmpty(installDir) ||
+                    string procPath = "";
+                    try { procPath = p.MainModule != null ? p.MainModule.FileName : ""; } catch { }
+                    if (!string.IsNullOrEmpty(procPath) &&
                         procPath.StartsWith(installDir, StringComparison.OrdinalIgnoreCase))
                     {
                         p.Kill();
                         p.WaitForExit(3000);
                     }
                 }
-                catch
-                {
-                    // Ignore inaccessible processes.
-                }
+                catch { }
                 finally
                 {
                     p.Dispose();
@@ -58,26 +53,12 @@ namespace PartabInstaller
 
         private static void DeleteFileSafe(string filePath)
         {
-            try
-            {
-                if (File.Exists(filePath)) File.Delete(filePath);
-            }
-            catch
-            {
-                // Best effort.
-            }
+            try { if (File.Exists(filePath)) File.Delete(filePath); } catch { }
         }
 
         private static void DeleteDirSafe(string dirPath)
         {
-            try
-            {
-                if (Directory.Exists(dirPath)) Directory.Delete(dirPath, true);
-            }
-            catch
-            {
-                // Best effort.
-            }
+            try { if (Directory.Exists(dirPath)) Directory.Delete(dirPath, true); } catch { }
         }
 
         [STAThread]
@@ -98,7 +79,7 @@ namespace PartabInstaller
             {
                 DialogResult confirm = MessageBox.Show(
                     "آیا مطمئن هستید که می‌خواهید برنامه «پرتاب» را حذف کنید؟\n(فایل‌های دریافت‌شده در پوشه Downloads حذف نمی‌شوند.)",
-                    "حذف پرتاب (Partab)",
+                    "حذف پرتاب",
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Question,
                     MessageBoxDefaultButton.Button2,
@@ -134,7 +115,6 @@ namespace PartabInstaller
             DeleteFileSafe(Path.Combine(installDir, "partab.exe"));
             DeleteFileSafe(Path.Combine(installDir, "partab.ico"));
 
-            // Schedule self-cleanup of uninstall.exe and the install folder after exit.
             try
             {
                 string selfExe = Application.ExecutablePath;
@@ -151,7 +131,7 @@ namespace PartabInstaller
             {
                 MessageBox.Show(
                     "برنامه پرتاب با موفقیت از سیستم حذف شد.",
-                    "حذف پرتاب (Partab)",
+                    "حذف پرتاب",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information,
                     MessageBoxDefaultButton.Button1,
