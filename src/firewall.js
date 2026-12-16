@@ -52,6 +52,17 @@ export async function checkFirewallRules({ discoveryPort, httpPort }, execFn = d
 }
 
 /**
+ * Check whether the current process has Windows Administrator privileges.
+ * Falls back to `fltmc` if the LanmanServer service required by `net session` is stopped.
+ */
+export async function isProcessElevated(execFn = defaultExec) {
+  const netSession = await execFn('net', ['session']);
+  if (netSession.ok) return true;
+  const fltmc = await execFn('fltmc', []);
+  return fltmc.ok;
+}
+
+/**
  * Ensure Windows Firewall allows inbound traffic for Partab discovery and HTTP transfer.
  * Requests a single UAC elevation prompt only when rules are missing and process is not admin.
  */
@@ -61,8 +72,8 @@ export async function ensureWindowsFirewall({ discoveryPort, httpPort }, execFn 
     return { ...status, configuredNow: false };
   }
 
-  const adminCheck = await execFn('net', ['session']);
-  if (adminCheck.ok) {
+  const isAdmin = await isProcessElevated(execFn);
+  if (isAdmin) {
     for (const rule of status.missing) {
       await execFn('netsh', [
         'advfirewall',

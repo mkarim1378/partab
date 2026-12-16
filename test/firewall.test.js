@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkFirewallRules, ensureWindowsFirewall, getRequiredRules } from '../src/firewall.js';
+import { checkFirewallRules, ensureWindowsFirewall, getRequiredRules, isProcessElevated } from '../src/firewall.js';
 
 test('getRequiredRules builds UDP discovery and TCP transfer rules', () => {
   const rules = getRequiredRules({ discoveryPort: 41234, httpPort: 41235 });
@@ -55,4 +55,12 @@ test('checkFirewallRules reports missing rules when netsh returns non-zero', { s
   const res = await checkFirewallRules({ discoveryPort: 41234, httpPort: 41235 }, execMock);
   assert.equal(res.ok, false);
   assert.equal(res.missing.length, 2);
+});
+
+test('isProcessElevated falls back to fltmc when net session fails', { skip: process.platform !== 'win32' }, async () => {
+  const execAdminNoLanman = async (file) => ({ ok: file === 'fltmc', code: file === 'fltmc' ? 0 : 1 });
+  assert.equal(await isProcessElevated(execAdminNoLanman), true);
+
+  const execNonAdmin = async () => ({ ok: false, code: 5 });
+  assert.equal(await isProcessElevated(execNonAdmin), false);
 });

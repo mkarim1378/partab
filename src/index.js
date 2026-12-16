@@ -1,7 +1,8 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import sea from 'node:sea';
 import { format } from 'node:util';
 import { isAutostartSupported, setAutostart } from './autostart.js';
 import { loadConfig } from './config.js';
@@ -27,12 +28,21 @@ function openBrowser(url) {
 }
 
 /**
- * Mirror console output into <configDir>/partab.log; the exe runs without a console window.
+ * Mirror console output into <configDir>/partab.log; rotates previous log so crash logs survive.
  */
 function setupLogFile(configDir) {
   try {
     fs.mkdirSync(configDir, { recursive: true });
-    const stream = fs.createWriteStream(path.join(configDir, 'partab.log'), { flags: 'w' });
+    const logPath = path.join(configDir, 'partab.log');
+    const prevPath = path.join(configDir, 'partab.prev.log');
+    try {
+      if (fs.existsSync(logPath)) {
+        fs.renameSync(logPath, prevPath);
+      }
+    } catch {
+      // Ignore rotation failure if locked.
+    }
+    const stream = fs.createWriteStream(logPath, { flags: 'w' });
     for (const level of ['log', 'warn', 'error']) {
       const original = console[level].bind(console);
       console[level] = (...args) => {
@@ -49,6 +59,29 @@ function setupLogFile(configDir) {
   }
 }
 
+function showStartupErrorDialog(err, configDir) {
+  if (process.platform !== 'win32' || !sea.isSea()) return;
+  let detail = err?.message || String(err);
+  if (err?.code === 'EADDRINUSE') {
+    detail = 'پورت مورد نیاز پرتاب (41235 یا 41234) هم‌اکنون توسط برنامه دیگری اشغال است.';
+  } else if (err?.code === 'EACCES') {
+    detail = 'دسترسی برای باز کردن پورت شبکه وجود ندارد.';
+  }
+  const logPath = path.join(configDir, 'partab.log');
+  const script = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show(${JSON.stringify(
+    `امکان اجرای پرتاب وجود ندارد:\n\n${detail}\n\nفایل لاگ:\n${logPath}`
+  )}, 'پرتاب (Partab)', 'OK', 'Error') | Out-Null`;
+  const encoded = Buffer.from(script, 'utf16le').toString('base64');
+  try {
+    spawnSync('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded], {
+      windowsHide: true,
+      timeout: 15000,
+    });
+  } catch {
+    // Best effort notification.
+  }
+}
+
 async function main() {
   const configDir = getConfigDir();
   const config = loadConfig();
@@ -62,7 +95,9 @@ async function main() {
 
   // Already running (e.g. started at login)? Just bring up its UI instead of failing on the port.
   const existing = await requestJson(`${localUrl}/api/info`, { timeoutMs: 1500 }).catch(() => null);
-  if (existing?.id) {
+  const isPartabInstance = existing?.app === 'partab'
+    || Boolean(existing?.id && existing?.hostname && Number(existing?.port) === config.httpPort);
+  if (isPartabInstance) {
     console.log('Partab is already running; opening its window.');
     if (!config.noOpen) openBrowser(localUrl);
     return;
@@ -152,5 +187,6 @@ async function main() {
 
 main().catch((err) => {
   console.error('Failed to start Partab:', err);
+  showStartupErrorDialog(err, getConfigDir());
   process.exit(1);
 });

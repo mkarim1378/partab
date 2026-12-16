@@ -73,3 +73,29 @@ test('PeerDiscovery discovers peers and removes them on bye', async () => {
     await peerA.stop();
   }
 });
+
+test('PeerDiscovery keeps preferred primary IP when secondary NIC packets arrive for same peer', () => {
+  const discovery = new PeerDiscovery({
+    id: 'self-id',
+    name: 'Self',
+    httpPort: 41235,
+    discoveryPort: 41234,
+    heartbeatMs: 3000,
+    peerTtlMs: 10000,
+  });
+  const payload = Buffer.from(JSON.stringify({
+    type: 'partab:hello',
+    id: 'peer-multi',
+    name: 'MultiNicPeer',
+    ip: '192.168.1.50',
+    port: 41235,
+    platform: 'win32',
+  }));
+  // First packet arrives from the peer's advertised primary IP
+  discovery._handleMessage(payload, { address: '192.168.1.50' });
+  assert.equal(discovery.getPeers()[0].ip, '192.168.1.50');
+
+  // Second packet arrives from a secondary/VPN IP — should not oscillate away from primary IP
+  discovery._handleMessage(payload, { address: '10.8.0.50' });
+  assert.equal(discovery.getPeers()[0].ip, '192.168.1.50');
+});

@@ -157,6 +157,7 @@ export function createPartabServer({ config, discovery, transfers, firewallState
       // Identity & State
       if (req.method === 'GET' && pathname === '/api/info') {
         sendJson(res, 200, {
+          app: 'partab',
           id: discovery.id,
           name: discovery.name,
           hostname,

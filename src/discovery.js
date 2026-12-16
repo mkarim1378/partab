@@ -4,6 +4,27 @@ import { EventEmitter } from 'node:events';
 import os from 'node:os';
 import { getLocalLanInterfaces, getPrimaryLanIp } from './network.js';
 
+function ipToInt(ip) {
+  const parts = String(ip || '').split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return ((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0;
+}
+
+function scorePeerAddress(addr, localIfaces, advertisedIp) {
+  const addrInt = ipToInt(addr);
+  if (addrInt === null) return -1;
+  let score = 0;
+  if (addr === advertisedIp) score += 50;
+  for (const iface of localIfaces) {
+    const ifaceInt = ipToInt(iface.address);
+    const maskInt = ipToInt(iface.netmask);
+    if (ifaceInt !== null && maskInt !== null && ((addrInt & maskInt) === (ifaceInt & maskInt))) {
+      score = Math.max(score, iface.score + (addr === advertisedIp ? 50 : 0));
+    }
+  }
+  return score;
+}
+
 /**
  * UDP broadcast peer discovery service for same-subnet LAN peers.
  */
@@ -140,15 +161,33 @@ export class PeerDiscovery extends EventEmitter {
 
     if (msg.type !== 'partab:hello' || !msg.port) return;
 
+    const incomingIp = rinfo.address || msg.ip;
+    const now = Date.now();
     const existing = this.peers.get(msg.id);
+    let chosenIp = incomingIp;
+    let primaryIpSeenAt = now;
+
+    if (existing && existing.ip !== incomingIp) {
+      const localIfaces = getLocalLanInterfaces();
+      const existingScore = scorePeerAddress(existing.ip, localIfaces, msg.ip);
+      const incomingScore = scorePeerAddress(incomingIp, localIfaces, msg.ip);
+      const staleThreshold = Math.max(2000, this.heartbeatMs * 2.5);
+      const existingFresh = now - (existing._primaryIpSeenAt || existing.lastSeen) <= staleThreshold;
+      if (existingFresh && existingScore > incomingScore) {
+        chosenIp = existing.ip;
+        primaryIpSeenAt = existing._primaryIpSeenAt || existing.lastSeen;
+      }
+    }
+
     const peer = {
       id: msg.id,
       name: String(msg.name || rinfo.address).slice(0, 64),
       hostname: String(msg.hostname || '').slice(0, 64),
-      ip: rinfo.address || msg.ip,
+      ip: chosenIp,
       port: Number(msg.port),
       platform: String(msg.platform || 'unknown'),
-      lastSeen: Date.now(),
+      lastSeen: now,
+      _primaryIpSeenAt: primaryIpSeenAt,
     };
 
     const changed = !existing
