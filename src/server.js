@@ -218,6 +218,10 @@ export function createPartabServer({ config, discovery, transfers, firewallState
       }
 
       if (req.method === 'POST' && pathname === '/api/firewall/fix') {
+        if (!isLocalRequest(req.socket?.remoteAddress)) {
+          sendJson(res, 403, { error: 'Only available on this computer' });
+          return;
+        }
         const fw = await ensureWindowsFirewall({
           discoveryPort: config.discoveryPort,
           httpPort: config.httpPort,
@@ -230,6 +234,10 @@ export function createPartabServer({ config, discovery, transfers, firewallState
 
       // Sender browser -> proxy offer/wait/upload to peer (avoids browser CORS/PNA limits)
       if (req.method === 'POST' && pathname === '/api/peers/send-offer') {
+        if (!isLocalRequest(req.socket?.remoteAddress)) {
+          sendJson(res, 403, { error: 'Only available on this computer' });
+          return;
+        }
         const body = await readJsonBody(req);
         const { peerIp, peerPort, files } = body;
         const knownPeer = discovery.getPeers().find((p) => p.ip === peerIp && Number(p.port) === Number(peerPort));
@@ -273,6 +281,10 @@ export function createPartabServer({ config, discovery, transfers, firewallState
       }
 
       if (req.method === 'GET' && pathname === '/api/peers/wait-offer') {
+        if (!isLocalRequest(req.socket?.remoteAddress)) {
+          sendJson(res, 403, { error: 'Only available on this computer' });
+          return;
+        }
         const peerIp = url.searchParams.get('peerIp');
         const peerPort = url.searchParams.get('peerPort');
         const offerId = url.searchParams.get('offerId');
@@ -282,10 +294,23 @@ export function createPartabServer({ config, discovery, transfers, firewallState
           return;
         }
 
-        const result = await requestJson(`http://${peerIp}:${peerPort}/api/offers/${offerId}/wait`, {
-          timeoutMs: 65000,
-        });
         const transfer = transfers.outgoingTransfers.get(transferId);
+        let result;
+        try {
+          result = await requestJson(`http://${peerIp}:${peerPort}/api/offers/${offerId}/wait`, {
+            timeoutMs: 65000,
+          });
+        } catch (err) {
+          if (transfer && transfer.status === 'waiting_accept') {
+            transfer.status = 'failed';
+            transfer.error = err.message;
+            transfer.completedAt = Date.now();
+            broadcastState();
+          }
+          sendJson(res, 502, { error: err.message || 'Peer wait failed' });
+          return;
+        }
+
         if (transfer && transfer.status === 'waiting_accept' && result.status !== 'accepted') {
           if (result.status === 'canceled') {
             transfers.cancelOutgoing(transferId, 'receiver');
@@ -300,6 +325,10 @@ export function createPartabServer({ config, discovery, transfers, firewallState
       }
 
       if (req.method === 'POST' && pathname === '/api/peers/proxy-upload') {
+        if (!isLocalRequest(req.socket?.remoteAddress)) {
+          sendJson(res, 403, { error: 'Only available on this computer' });
+          return;
+        }
         const peerIp = url.searchParams.get('peerIp');
         const peerPort = Number(url.searchParams.get('peerPort'));
         const offerId = url.searchParams.get('offerId');
@@ -319,57 +348,88 @@ export function createPartabServer({ config, discovery, transfers, firewallState
           return;
         }
 
-        await new Promise((resolve, reject) => {
-          const headers = { 'Content-Type': 'application/octet-stream' };
-          if (size !== undefined) headers['Content-Length'] = size;
+        try {
+          await new Promise((resolve, reject) => {
+            let settled = false;
+            const fail = (err) => {
+              if (settled) return;
+              settled = true;
+              req.unpipe(upstream);
+              req.resume();
+              if (!upstream.destroyed) upstream.destroy();
+              reject(err);
+            };
 
-          const upstream = http.request(
-            {
-              hostname: peerIp,
-              port: peerPort,
-              path: `/api/upload/${offerId}/${fileIndex}`,
-              method: 'POST',
-              headers,
-            },
-            (upRes) => {
-              const chunks = [];
-              upRes.on('data', (c) => chunks.push(c));
-              upRes.on('end', () => {
-                const raw = Buffer.concat(chunks).toString('utf8');
-                let parsed = {};
-                try {
-                  parsed = raw ? JSON.parse(raw) : {};
-                } catch {
-                  parsed = { raw };
-                }
-                if (upRes.statusCode >= 400) {
-                  reject(new Error(parsed.error || `Upstream HTTP ${upRes.statusCode}`));
-                  return;
-                }
-                transfers.recordOutgoingProxyBytes(transferId, fileIndex, 0, true);
-                sendJson(res, 200, parsed);
-                resolve();
-              });
-            }
-          );
+            const headers = { 'Content-Type': 'application/octet-stream' };
+            if (size !== undefined) headers['Content-Length'] = size;
 
-          transfers.trackOutgoingRequest(transferId, upstream);
-          upstream.on('error', reject);
-          req.on('close', () => {
-            if (!req.complete) upstream.destroy(new Error('Upload aborted by browser'));
+            const upstream = http.request(
+              {
+                hostname: peerIp,
+                port: peerPort,
+                path: `/api/upload/${offerId}/${fileIndex}`,
+                method: 'POST',
+                headers,
+              },
+              (upRes) => {
+                const chunks = [];
+                upRes.on('data', (c) => chunks.push(c));
+                upRes.on('end', () => {
+                  const raw = Buffer.concat(chunks).toString('utf8');
+                  let parsed = {};
+                  try {
+                    parsed = raw ? JSON.parse(raw) : {};
+                  } catch {
+                    parsed = { raw };
+                  }
+                  if (upRes.statusCode >= 400) {
+                    fail(new Error(parsed.error || `Upstream HTTP ${upRes.statusCode}`));
+                    return;
+                  }
+                  if (settled) return;
+                  settled = true;
+                  transfers.recordOutgoingProxyBytes(transferId, fileIndex, 0, true);
+                  sendJson(res, 200, parsed);
+                  resolve();
+                });
+              }
+            );
+
+            transfers.trackOutgoingRequest(transferId, upstream);
+            upstream.on('error', fail);
+            req.on('close', () => {
+              if (!req.complete) fail(new Error('Upload aborted by browser'));
+            });
+            req.on('data', (chunk) => {
+              transfers.recordOutgoingProxyBytes(transferId, fileIndex, chunk.length, false);
+            });
+            req.on('error', fail);
+            req.pipe(upstream);
           });
-          req.on('data', (chunk) => {
-            transfers.recordOutgoingProxyBytes(transferId, fileIndex, chunk.length, false);
-          });
-          req.on('error', (err) => upstream.destroy(err));
-          req.pipe(upstream);
-        });
+        } catch (err) {
+          if (proxied && !proxied._canceling && proxied.status !== 'canceled' && proxied.status !== 'completed') {
+            proxied.status = 'failed';
+            proxied.error = err.message;
+            proxied.completedAt = Date.now();
+            broadcastState();
+          }
+          if (!res.headersSent) {
+            const status = proxied?.status === 'canceled' || proxied?._canceling ? 409 : 502;
+            sendJson(res, status, { error: err.message || 'Upload failed' });
+          } else {
+            res.destroy();
+          }
+        }
         return;
       }
 
       // Receiver P2P routes
       if (req.method === 'POST' && pathname === '/api/offers') {
         const body = await readJsonBody(req);
+        if (!Array.isArray(body?.files) || body.files.length === 0) {
+          sendJson(res, 400, { error: 'Offer must include at least one file' });
+          return;
+        }
         const offer = transfers.createIncomingOffer({
           offerId: body.offerId,
           sender: {
@@ -393,6 +453,10 @@ export function createPartabServer({ config, discovery, transfers, firewallState
 
       const respondMatch = /^\/api\/offers\/([^/]+)\/respond$/.exec(pathname);
       if (req.method === 'POST' && respondMatch) {
+        if (!isLocalRequest(req.socket?.remoteAddress)) {
+          sendJson(res, 403, { error: 'Only available on this computer' });
+          return;
+        }
         const body = await readJsonBody(req);
         const offer = transfers.respondToOffer(respondMatch[1], Boolean(body.accepted));
         sendJson(res, 200, { ok: true, status: offer.status });
@@ -441,6 +505,7 @@ export function createPartabServer({ config, discovery, transfers, firewallState
           return;
         }
         // Tell the receiver first; aborting the stream before that would make it look like a failure there.
+        transfer._canceling = true;
         await requestJson(`http://${transfer.peer.ip}:${transfer.peer.port}/api/offers/${encodeURIComponent(transfer.id)}/cancel`, {
           method: 'POST',
           body: { by: 'sender' },
@@ -471,6 +536,13 @@ export function createPartabServer({ config, discovery, transfers, firewallState
 
       const uploadMatch = /^\/api\/upload\/([^/]+)\/(\d+)$/.exec(pathname);
       if (req.method === 'POST' && uploadMatch) {
+        const offer = transfers.incomingOffers.get(uploadMatch[1]);
+        const remoteIp = normalizeRemoteIp(req);
+        if (offer?.sender?.ip && remoteIp !== offer.sender.ip && !isLocalRequest(remoteIp)) {
+          sendJson(res, 403, { error: 'Not allowed' });
+          req.resume();
+          return;
+        }
         const saved = await transfers.receiveFileStream(uploadMatch[1], Number(uploadMatch[2]), req);
         sendJson(res, 200, { ok: true, sha256: saved.sha256, size: saved.receivedBytes });
         return;
@@ -489,6 +561,12 @@ export function createPartabServer({ config, discovery, transfers, firewallState
           sendJson(res, 404, { error: 'Received file not found' });
           return;
         }
+        try {
+          await fsp.access(file.savedPath);
+        } catch {
+          sendJson(res, 404, { error: 'File no longer exists on disk' });
+          return;
+        }
         if (receivedMatch[3] && req.method === 'POST') {
           revealInFileManager(file.savedPath);
           sendJson(res, 200, { ok: true });
@@ -502,6 +580,10 @@ export function createPartabServer({ config, discovery, transfers, firewallState
 
       // Share link routes
       if (req.method === 'POST' && pathname === '/api/shares') {
+        if (!isLocalRequest(req.socket?.remoteAddress)) {
+          sendJson(res, 403, { error: 'Only available on this computer' });
+          return;
+        }
         const body = await readJsonBody(req);
         const share = await transfers.createShare({
           filesMeta: body.files || [],
@@ -517,6 +599,10 @@ export function createPartabServer({ config, discovery, transfers, firewallState
 
       const stageMatch = /^\/api\/shares\/([^/]+)\/files\/(\d+)$/.exec(pathname);
       if (req.method === 'POST' && stageMatch) {
+        if (!isLocalRequest(req.socket?.remoteAddress)) {
+          sendJson(res, 403, { error: 'Only available on this computer' });
+          return;
+        }
         const file = await transfers.stageShareFile(stageMatch[1], Number(stageMatch[2]), req);
         sendJson(res, 200, { ok: true, size: file.size });
         return;
@@ -524,6 +610,10 @@ export function createPartabServer({ config, discovery, transfers, firewallState
 
       const delShareMatch = /^\/api\/shares\/([^/]+)$/.exec(pathname);
       if (req.method === 'DELETE' && delShareMatch) {
+        if (!isLocalRequest(req.socket?.remoteAddress)) {
+          sendJson(res, 403, { error: 'Only available on this computer' });
+          return;
+        }
         const deleted = await transfers.deleteShare(delShareMatch[1]);
         sendJson(res, deleted ? 200 : 404, { ok: deleted });
         return;
@@ -569,7 +659,8 @@ export function createPartabServer({ config, discovery, transfers, firewallState
       sendJson(res, 404, { error: 'Not found' });
     } catch (err) {
       if (!res.headersSent) {
-        sendJson(res, 500, { error: err.message || 'Internal server error' });
+        const status = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+        sendJson(res, status, { error: err.message || 'Internal server error' });
       } else {
         res.destroy();
       }

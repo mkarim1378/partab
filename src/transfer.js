@@ -162,14 +162,27 @@ export async function serveFileWithRange(req, res, diskPath, fileName) {
 
   if (range) {
     const match = /^bytes=(\d*)-(\d*)$/.exec(range);
-    if (!match) {
+    if (!match || (!match[1] && !match[2])) {
       res.writeHead(416, { 'Content-Range': `bytes */${total}` });
       res.end();
       return;
     }
-    const start = match[1] ? Number(match[1]) : 0;
-    const end = match[2] ? Math.min(Number(match[2]), total - 1) : total - 1;
-    if (start > end || start >= total) {
+    let start;
+    let end;
+    if (!match[1]) {
+      const suffixLength = Number(match[2]);
+      if (suffixLength === 0 || total === 0) {
+        res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+        res.end();
+        return;
+      }
+      start = Math.max(0, total - suffixLength);
+      end = total - 1;
+    } else {
+      start = Number(match[1]);
+      end = match[2] ? Math.min(Number(match[2]), total - 1) : total - 1;
+    }
+    if (total === 0 || start > end || start >= total) {
       res.writeHead(416, { 'Content-Range': `bytes */${total}` });
       res.end();
       return;
@@ -284,6 +297,11 @@ export class TransferManager extends EventEmitter {
     }
 
     const id = offerId || crypto.randomUUID();
+    if (this.incomingOffers.has(id)) {
+      const err = new Error('Offer already exists');
+      err.statusCode = 409;
+      throw err;
+    }
     const normalizedFiles = files.map((file, index) => {
       const rel = sanitizeRelativePath(file.relativePath || file.name);
       return {
@@ -356,12 +374,20 @@ export class TransferManager extends EventEmitter {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         const list = this._waiters.get(offerId) || [];
-        this._waiters.set(
-          offerId,
-          list.filter((fn) => fn !== onDone)
-        );
+        const remaining = list.filter((fn) => fn !== onDone);
+        if (remaining.length > 0) {
+          this._waiters.set(offerId, remaining);
+        } else {
+          this._waiters.delete(offerId);
+        }
+        if (offer.status === 'pending') {
+          offer.status = 'expired';
+          offer.completedAt = Date.now();
+          this.emit('state', this.getSnapshot());
+        }
         resolve(offer.status);
       }, timeoutMs);
+      timer.unref?.();
 
       const onDone = (status) => {
         clearTimeout(timer);
@@ -380,12 +406,22 @@ export class TransferManager extends EventEmitter {
   async receiveFileStream(offerId, fileIndex, readable) {
     const offer = this.incomingOffers.get(offerId);
     if (!offer) throw new Error('Offer not found');
+    if (offer.status === 'completed') {
+      const err = new Error('Offer already completed');
+      err.statusCode = 409;
+      throw err;
+    }
     if (offer.status !== 'accepted' && offer.status !== 'transferring') {
       throw new Error(`Offer is not accepted (status: ${offer.status})`);
     }
 
     const fileEntry = offer.files[fileIndex];
     if (!fileEntry) throw new Error('Invalid file index');
+    if (fileEntry.status === 'completed' || fileEntry.status === 'transferring') {
+      const err = new Error(`File ${fileIndex} is already ${fileEntry.status}`);
+      err.statusCode = 409;
+      throw err;
+    }
 
     offer.status = 'transferring';
     fileEntry.status = 'transferring';

@@ -104,6 +104,35 @@ test('TransferManager streams files over HTTP with SHA-256 verification and shar
     assert.equal(rangeRes.status, 206);
     const sliceBuf = Buffer.from(await rangeRes.arrayBuffer());
     assert.deepEqual(sliceBuf, sampleData.subarray(100, 200));
+
+    // Verify suffix range (last 50 bytes)
+    const suffixRes = await fetch(`http://127.0.0.1:${port}/d/${share.token}/0`, {
+      headers: { Range: 'bytes=-50' },
+    });
+    assert.equal(suffixRes.status, 206);
+    assert.deepEqual(Buffer.from(await suffixRes.arrayBuffer()), sampleData.subarray(sampleData.length - 50));
+
+    // Verify 0-byte share with Range header returns 416 cleanly
+    const emptyPath = path.join(senderDir, 'empty.txt');
+    await fsp.writeFile(emptyPath, Buffer.alloc(0));
+    const emptyShare = await sender.createShare({
+      staged: false,
+      filesMeta: [{ name: 'empty.txt', relativePath: 'empty.txt', size: 0, diskPath: emptyPath }],
+    });
+    const emptyRangeRes = await fetch(`http://127.0.0.1:${port}/d/${emptyShare.token}/0`, {
+      headers: { Range: 'bytes=0-' },
+    });
+    assert.equal(emptyRangeRes.status, 416);
+
+    // Verify waitForDecision timeout marks incoming offer as expired
+    const timedOffer = receiver.createIncomingOffer({
+      offerId: 'expire-test',
+      sender: { name: 'Peer', ip: '127.0.0.1' },
+      files: [{ name: 'a.txt', size: 10 }],
+    });
+    const timedStatus = await receiver.waitForDecision(timedOffer.id, 30);
+    assert.equal(timedStatus, 'expired');
+    assert.equal(receiver.incomingOffers.get(timedOffer.id).status, 'expired');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await fsp.rm(tmpRoot, { recursive: true, force: true });

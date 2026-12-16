@@ -340,3 +340,153 @@ test('needsName is true until a valid name is saved via /api/settings', async ()
     await fsp.rm(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('non-local LAN requests are blocked from local-only management routes', async () => {
+  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'partab-acl-'));
+  const inst = await startTestInstance('Receiver', path.join(tmpRoot, 'dl'));
+  const { Readable } = await import('node:stream');
+
+  async function invokeAsRemote(method, urlPath, remoteAddress = '10.99.88.77') {
+    const req = Readable.from([]);
+    req.method = method;
+    req.url = urlPath;
+    req.headers = { host: '127.0.0.1' };
+    req.socket = { remoteAddress };
+
+    return new Promise((resolve) => {
+      let status = 200;
+      const chunks = [];
+      const res = {
+        headersSent: false,
+        writeHead(code) {
+          status = code;
+          this.headersSent = true;
+        },
+        end(data) {
+          if (data) chunks.push(Buffer.from(data));
+          resolve({ status, body: JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') });
+        },
+        destroy() {
+          resolve({ status, body: {} });
+        },
+      };
+      inst.server.emit('request', req, res);
+    });
+  }
+
+  try {
+    for (const [method, route] of [
+      ['POST', '/api/offers/fake-id/respond'],
+      ['POST', '/api/firewall/fix'],
+      ['POST', '/api/peers/send-offer'],
+      ['GET', '/api/peers/wait-offer?peerIp=1.2.3.4&peerPort=41235&offerId=x'],
+      ['POST', '/api/peers/proxy-upload?peerIp=1.2.3.4&peerPort=41235&offerId=x&fileIndex=0'],
+      ['POST', '/api/shares'],
+      ['POST', '/api/shares/abc/files/0'],
+      ['DELETE', '/api/shares/abc'],
+    ]) {
+      const res = await invokeAsRemote(method, route);
+      assert.equal(res.status, 403, `${method} ${route} must reject non-local IP`);
+    }
+  } finally {
+    await inst.stop();
+    await fsp.rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('offer validation rejects empty files, duplicate offerId, and re-uploading completed file', async () => {
+  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'partab-offer-val-'));
+  const inst = await startTestInstance('Receiver', path.join(tmpRoot, 'dl'));
+  try {
+    const emptyRes = await fetch(`http://127.0.0.1:${inst.port}/api/offers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ files: [] }),
+    });
+    assert.equal(emptyRes.status, 400);
+
+    const okRes = await fetch(`http://127.0.0.1:${inst.port}/api/offers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ offerId: 'dup-1', files: [{ name: 'a.txt', size: 3 }] }),
+    });
+    assert.equal(okRes.status, 200);
+
+    const dupRes = await fetch(`http://127.0.0.1:${inst.port}/api/offers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ offerId: 'dup-1', files: [{ name: 'b.txt', size: 3 }] }),
+    });
+    assert.equal(dupRes.status, 409);
+
+    await fetch(`http://127.0.0.1:${inst.port}/api/offers/dup-1/respond`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accepted: true }),
+    });
+
+    const firstUp = await fetch(`http://127.0.0.1:${inst.port}/api/upload/dup-1/0`, {
+      method: 'POST',
+      body: 'abc',
+    });
+    assert.equal(firstUp.status, 200);
+
+    const secondUp = await fetch(`http://127.0.0.1:${inst.port}/api/upload/dup-1/0`, {
+      method: 'POST',
+      body: 'xyz',
+    });
+    assert.equal(secondUp.status, 409);
+  } finally {
+    await inst.stop();
+    await fsp.rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('wait-offer and proxy-upload failures mark outgoing transfer as failed instead of stuck', async () => {
+  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'partab-fail-state-'));
+  const instA = await startTestInstance('Sender', path.join(tmpRoot, 'a'));
+  const instB = await startTestInstance('Receiver', path.join(tmpRoot, 'b'));
+  try {
+    // 1. Peer closes before wait-offer finishes -> outgoing transfer becomes failed
+    const offer1Res = await fetch(`http://127.0.0.1:${instA.port}/api/peers/send-offer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        peerIp: '127.0.0.1',
+        peerPort: instB.port,
+        files: [{ name: 'f.txt', relativePath: 'f.txt', size: 3 }],
+      }),
+    });
+    const offer1 = await offer1Res.json();
+
+    const waitPromise = fetch(
+      `http://127.0.0.1:${instA.port}/api/peers/wait-offer?peerIp=127.0.0.1&peerPort=${instB.port}&offerId=${offer1.offerId}&transferId=${offer1.transferId}`
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    instB.server.closeAllConnections?.();
+    await instB.stop();
+
+    const waitRes = await waitPromise;
+    assert.equal(waitRes.status, 502);
+    assert.equal(instA.transfers.outgoingTransfers.get(offer1.transferId).status, 'failed');
+
+    // 2. Proxy upload fails upstream -> outgoing transfer becomes failed
+    const instC = await startTestInstance('Receiver2', path.join(tmpRoot, 'c'));
+    try {
+      const { offer, wait } = await offerAndAccept(instA, instC, [{ name: 'g.txt', relativePath: 'g.txt', size: 3 }]);
+      assert.equal((await wait).status, 'accepted');
+      // Invalid fileIndex 99 triggers upstream 500
+      const upFail = await fetch(
+        `http://127.0.0.1:${instA.port}/api/peers/proxy-upload?peerIp=127.0.0.1&peerPort=${instC.port}&offerId=${offer.offerId}&transferId=${offer.transferId}&fileIndex=99`,
+        { method: 'POST', body: 'abc' }
+      );
+      assert.equal(upFail.status, 502);
+      assert.equal(instA.transfers.outgoingTransfers.get(offer.transferId).status, 'failed');
+    } finally {
+      await instC.stop();
+    }
+  } finally {
+    await instA.stop();
+    await fsp.rm(tmpRoot, { recursive: true, force: true });
+  }
+});
