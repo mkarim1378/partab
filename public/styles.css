@@ -155,76 +155,7 @@ body.is-desktop-window .app-shell {
   transition: filter 0.35s var(--ease-out), transform 0.35s var(--ease-out);
 }
 
-body.modal-open .titlebar {
-  position: sticky;
-  top: 0;
-  z-index: 80;
-  height: 36px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 6px 0 12px;
-  background: rgba(11, 15, 28, 0.88);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border-bottom: 1px solid var(--border);
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.titlebar-brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  pointer-events: none;
-}
-
-.titlebar-brand img {
-  display: block;
-  border-radius: 5px;
-}
-
-.titlebar-title {
-  font-size: 12.5px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  color: var(--text);
-}
-
-.titlebar-controls {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.titlebar-btn {
-  width: 34px;
-  height: 28px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-
-.titlebar-btn:hover {
-  background: rgba(148, 163, 184, 0.14);
-  color: var(--text);
-}
-
-.titlebar-btn-close:hover {
-  background: rgba(239, 68, 68, 0.85);
-  color: #ffffff;
-}
-
-body.is-desktop-window .app-shell {
-  padding-top: 14px;
-}
-
-.app-shell {
+body.modal-open .app-shell {
   filter: blur(6px) brightness(0.75);
   transform: scale(0.985);
   pointer-events: none;
