@@ -393,7 +393,7 @@ namespace PartabWindowHost
             get
             {
                 CreateParams cp = base.CreateParams;
-                cp.Style |= 0x00020000 | 0x00010000 | 0x00080000; // WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU
+                cp.Style |= 0x00020000 | 0x00080000; // WS_MINIMIZEBOX | WS_SYSMENU
                 return cp;
             }
         }
@@ -608,11 +608,6 @@ namespace PartabWindowHost
                 {
                     WindowState = FormWindowState.Minimized;
                 }
-                else if (msg == "window:maximize")
-                {
-                    WindowState = (WindowState == FormWindowState.Maximized) ? FormWindowState.Normal : FormWindowState.Maximized;
-                    NotifyMaximizeState();
-                }
                 else if (msg == "window:close")
                 {
                     Close();
@@ -664,41 +659,6 @@ namespace PartabWindowHost
             {
                 m.Result = IntPtr.Zero;
                 return;
-            }
-            if (m.Msg == WM_GETMINMAXINFO)
-            {
-                MINMAXINFO mmi = (MINMAXINFO)Marshal.PtrToStructure(m.LParam, typeof(MINMAXINFO));
-                Screen scr = Screen.FromHandle(Handle);
-                Rectangle wa = scr.WorkingArea;
-                Rectangle bounds = scr.Bounds;
-                mmi.ptMaxPosition.X = Math.Abs(wa.Left - bounds.Left);
-                mmi.ptMaxPosition.Y = Math.Abs(wa.Top - bounds.Top);
-                mmi.ptMaxSize.X = wa.Width;
-                mmi.ptMaxSize.Y = wa.Height;
-                mmi.ptMinTrackSize.X = MinimumSize.Width;
-                mmi.ptMinTrackSize.Y = MinimumSize.Height;
-                Marshal.StructureToPtr(mmi, m.LParam, true);
-                m.Result = IntPtr.Zero;
-                return;
-            }
-            if (m.Msg == WM_NCHITTEST && WindowState == FormWindowState.Normal)
-            {
-                int x = (short)((int)m.LParam & 0xFFFF);
-                int y = (short)(((int)m.LParam >> 16) & 0xFFFF);
-                Point pt = PointToClient(new Point(x, y));
-                int grip = 6;
-                bool left = pt.X < grip;
-                bool right = pt.X >= ClientSize.Width - grip;
-                bool top = pt.Y < grip;
-                bool bottom = pt.Y >= ClientSize.Height - grip;
-                if (top && left) { m.Result = (IntPtr)HTTOPLEFT; return; }
-                if (top && right) { m.Result = (IntPtr)HTTOPRIGHT; return; }
-                if (bottom && left) { m.Result = (IntPtr)HTBOTTOMLEFT; return; }
-                if (bottom && right) { m.Result = (IntPtr)HTBOTTOMRIGHT; return; }
-                if (left) { m.Result = (IntPtr)HTLEFT; return; }
-                if (right) { m.Result = (IntPtr)HTRIGHT; return; }
-                if (top) { m.Result = (IntPtr)HTTOP; return; }
-                if (bottom) { m.Result = (IntPtr)HTBOTTOM; return; }
             }
             base.WndProc(ref m);
         }

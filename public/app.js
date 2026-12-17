@@ -10,7 +10,6 @@ const state = {
 const el = {
   customTitlebar: document.getElementById('customTitlebar'),
   tbMinBtn: document.getElementById('tbMinBtn'),
-  tbMaxBtn: document.getElementById('tbMaxBtn'),
   tbCloseBtn: document.getElementById('tbCloseBtn'),
   nameChipBtn: document.getElementById('nameChipBtn'),
   myStatusDot: document.querySelector('#nameChipBtn .status-dot'),
@@ -1616,25 +1615,11 @@ function initDesktopTitlebar() {
   document.body.classList.add('is-desktop-window');
 
   el.tbMinBtn?.addEventListener('click', () => webview.postMessage('window:minimize'));
-  el.tbMaxBtn?.addEventListener('click', () => webview.postMessage('window:maximize'));
   el.tbCloseBtn?.addEventListener('click', () => webview.postMessage('window:close'));
 
   el.customTitlebar.addEventListener('mousedown', (e) => {
     if (e.button !== 0 || e.target.closest('.titlebar-controls')) return;
     webview.postMessage('window:drag');
-  });
-
-  el.customTitlebar.addEventListener('dblclick', (e) => {
-    if (e.target.closest('.titlebar-controls')) return;
-    webview.postMessage('window:maximize');
-  });
-
-  webview.addEventListener('message', (e) => {
-    if (e.data === 'window:state:maximized' || e.data === 'window:state:normal') {
-      const isMax = e.data === 'window:state:maximized';
-      el.tbMaxBtn?.querySelector('.tb-icon-max')?.classList.toggle('hidden', isMax);
-      el.tbMaxBtn?.querySelector('.tb-icon-restore')?.classList.toggle('hidden', !isMax);
-    }
   });
 }
 
