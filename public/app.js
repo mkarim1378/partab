@@ -1511,7 +1511,11 @@ function bindEvents() {
     await fetch('/api/shutdown', { method: 'POST' }).catch(() => {});
     document.body.classList.remove('modal-open');
     document.body.innerHTML = '<div class="closed-screen"><h2>پرتاب بسته شد</h2><p class="muted">برای اجرای دوباره، برنامه پرتاب را باز کنید.</p></div>';
-    setTimeout(() => { try { window.close(); } catch {} }, 250);
+    if (window.chrome?.webview) {
+      setTimeout(() => window.chrome.webview.postMessage('window:quit'), 150);
+    } else {
+      setTimeout(() => { try { window.close(); } catch {} }, 250);
+    }
   });
 
   el.quitBtn.addEventListener('click', openConfirmQuitModal);

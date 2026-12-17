@@ -359,6 +359,9 @@ namespace PartabWindowHost
         private ICoreWebView2Controller _controller;
         private ICoreWebView2 _webview;
         private bool _closing;
+        private bool _allowExit;
+        private NotifyIcon _trayIcon;
+        private ContextMenuStrip _trayMenu;
 
         private const int WM_NCCALCSIZE = 0x0083;
         private const int WM_NCHITTEST = 0x0084;
@@ -394,7 +397,176 @@ namespace PartabWindowHost
                 try { Icon = new Icon(iconPath); } catch { }
             }
 
+            InitTrayIcon();
             StartActivateListener();
+        }
+
+        private void InitTrayIcon()
+        {
+            _trayMenu = new ContextMenuStrip();
+            _trayMenu.RightToLeft = RightToLeft.Yes;
+            _trayMenu.ShowImageMargin = false;
+            _trayMenu.BackColor = Color.FromArgb(16, 21, 38);
+            _trayMenu.ForeColor = Color.FromArgb(241, 245, 249);
+
+            ToolStripMenuItem openItem = new ToolStripMenuItem("باز کردن Partab");
+            openItem.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            openItem.Click += delegate { ShowAndFocusWindow(); };
+
+            ToolStripMenuItem downloadsItem = new ToolStripMenuItem("باز کردن پوشه دانلودها");
+            downloadsItem.Click += delegate { OpenDownloadsFolder(); };
+
+            ToolStripMenuItem copyUrlItem = new ToolStripMenuItem("کپی نشانی شبکه داخلی");
+            copyUrlItem.Click += delegate { CopyLanAddress(); };
+
+            ToolStripMenuItem exitItem = new ToolStripMenuItem("خروج کامل از Partab");
+            exitItem.ForeColor = Color.FromArgb(248, 113, 113);
+            exitItem.Click += delegate { QuitApplication(); };
+
+            _trayMenu.Items.Add(openItem);
+            _trayMenu.Items.Add(downloadsItem);
+            _trayMenu.Items.Add(copyUrlItem);
+            _trayMenu.Items.Add(new ToolStripSeparator());
+            _trayMenu.Items.Add(exitItem);
+
+            _trayIcon = new NotifyIcon();
+            _trayIcon.Text = "Partab";
+            _trayIcon.Icon = Icon ?? SystemIcons.Application;
+            _trayIcon.ContextMenuStrip = _trayMenu;
+            _trayIcon.Visible = true;
+            _trayIcon.MouseClick += delegate(object s, MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    ShowAndFocusWindow();
+                }
+            };
+            _trayIcon.DoubleClick += delegate { ShowAndFocusWindow(); };
+        }
+
+        private void ShowAndFocusWindow()
+        {
+            if (IsDisposed) return;
+            if (!Visible) Show();
+            if (WindowState == FormWindowState.Minimized)
+            {
+                WindowState = FormWindowState.Normal;
+            }
+            Activate();
+            BringToFront();
+        }
+
+        private string ApiBaseUrl()
+        {
+            Uri u = new Uri(_url);
+            return u.GetLeftPart(UriPartial.Authority);
+        }
+
+        private void OpenDownloadsFolder()
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(ApiBaseUrl() + "/api/open-downloads");
+                    req.Method = "POST";
+                    req.Timeout = 2000;
+                    req.ContentLength = 0;
+                    using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse()) { }
+                }
+                catch
+                {
+                    try
+                    {
+                        string dl = Path.Combine(
+                            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                            "Downloads",
+                            "Partab");
+                        Directory.CreateDirectory(dl);
+                        Process.Start(new ProcessStartInfo("explorer.exe", dl) { UseShellExecute = true });
+                    }
+                    catch { }
+                }
+            });
+        }
+
+        private void CopyLanAddress()
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(ApiBaseUrl() + "/api/info");
+                    req.Method = "GET";
+                    req.Timeout = 2000;
+                    string json;
+                    using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                    using (StreamReader sr = new StreamReader(resp.GetResponseStream()))
+                    {
+                        json = sr.ReadToEnd();
+                    }
+                    string ip = ExtractJsonString(json, "ip");
+                    int port = ExtractJsonInt(json, "port", 41235);
+                    if (!string.IsNullOrEmpty(ip))
+                    {
+                        string lanUrl = "http://" + ip + ":" + port;
+                        BeginInvoke((MethodInvoker)delegate
+                        {
+                            try
+                            {
+                                Clipboard.SetText(lanUrl);
+                                _trayIcon.ShowBalloonTip(2000, "Partab", "نشانی شبکه داخلی کپی شد:\n" + lanUrl, ToolTipIcon.Info);
+                            }
+                            catch { }
+                        });
+                    }
+                }
+                catch { }
+            });
+        }
+
+        private static string ExtractJsonString(string json, string key)
+        {
+            string pattern = "\"" + key + "\":\"";
+            int idx = json.IndexOf(pattern, StringComparison.Ordinal);
+            if (idx < 0) return null;
+            int start = idx + pattern.Length;
+            int end = json.IndexOf('"', start);
+            return end > start ? json.Substring(start, end - start) : null;
+        }
+
+        private static int ExtractJsonInt(string json, string key, int fallback)
+        {
+            string pattern = "\"" + key + "\":";
+            int idx = json.IndexOf(pattern, StringComparison.Ordinal);
+            if (idx < 0) return fallback;
+            int start = idx + pattern.Length;
+            int end = start;
+            while (end < json.Length && char.IsDigit(json[end])) end++;
+            int val;
+            return (end > start && int.TryParse(json.Substring(start, end - start), out val)) ? val : fallback;
+        }
+
+        private void QuitApplication()
+        {
+            _allowExit = true;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(ApiBaseUrl() + "/api/shutdown");
+                    req.Method = "POST";
+                    req.Timeout = 1500;
+                    req.ContentLength = 0;
+                    using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse()) { }
+                }
+                catch { }
+                try
+                {
+                    if (!IsDisposed) BeginInvoke((MethodInvoker)delegate { Close(); });
+                }
+                catch { }
+            });
         }
 
         protected override CreateParams CreateParams
@@ -421,13 +593,7 @@ namespace PartabWindowHost
                             if (_closing || IsDisposed) break;
                             BeginInvoke((MethodInvoker)delegate()
                             {
-                                if (WindowState == FormWindowState.Minimized)
-                                {
-                                    WindowState = FormWindowState.Normal;
-                                }
-                                Show();
-                                Activate();
-                                BringToFront();
+                                ShowAndFocusWindow();
                             });
                         }
                     }
@@ -636,6 +802,11 @@ namespace PartabWindowHost
                 }
                 else if (msg == "window:close")
                 {
+                    Hide();
+                }
+                else if (msg == "window:quit")
+                {
+                    _allowExit = true;
                     Close();
                 }
                 else if (msg == "window:drag")
@@ -691,7 +862,24 @@ namespace PartabWindowHost
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            if (!_allowExit && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                Hide();
+                return;
+            }
             _closing = true;
+            try
+            {
+                if (_trayIcon != null)
+                {
+                    _trayIcon.Visible = false;
+                    _trayIcon.Dispose();
+                    _trayIcon = null;
+                }
+            }
+            catch { }
+            try { if (_trayMenu != null) _trayMenu.Dispose(); } catch { }
             try { if (_controller != null) _controller.Close(); } catch { }
             base.OnFormClosing(e);
         }
