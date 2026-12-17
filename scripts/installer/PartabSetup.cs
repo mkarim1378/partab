@@ -1221,23 +1221,15 @@ namespace PartabInstaller
 
                             if (launchAfter)
                             {
-                                System.Windows.Forms.Timer launchDelay = new System.Windows.Forms.Timer();
-                                launchDelay.Interval = 650;
-                                launchDelay.Tick += delegate
+                                try
                                 {
-                                    launchDelay.Stop();
-                                    launchDelay.Dispose();
-                                    try
-                                    {
-                                        ProcessStartInfo psi = new ProcessStartInfo(exePath);
-                                        psi.WorkingDirectory = targetDir;
-                                        psi.UseShellExecute = true;
-                                        Process.Start(psi);
-                                    }
-                                    catch { }
-                                    Close();
-                                };
-                                launchDelay.Start();
+                                    ProcessStartInfo psi = new ProcessStartInfo(exePath);
+                                    psi.WorkingDirectory = targetDir;
+                                    psi.UseShellExecute = true;
+                                    Process.Start(psi);
+                                }
+                                catch { }
+                                Close();
                             }
                             else
                             {

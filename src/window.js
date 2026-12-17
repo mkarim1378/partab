@@ -123,7 +123,7 @@ export function openAppWindow(url, { configDir } = {}) {
   if (process.platform === 'win32') {
     const nativeHost = resolveNativeWindowHost({ configDir });
     if (nativeHost) {
-      const args = [`--url=${url}`, `--relaunch=${nativeHost.relaunchExe}`];
+      const args = [`--url=${url}`, `--relaunch=${nativeHost.relaunchExe}`, '--launched-by-server'];
       if (configDir) {
         args.push(`--user-data-dir=${path.join(configDir, 'webview2-profile')}`);
       }

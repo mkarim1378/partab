@@ -98,7 +98,7 @@ namespace PartabWindowHost
     internal interface ICoreWebView2WebMessageReceivedEventHandler
     {
         [PreserveSig]
-        int Invoke(ICoreWebView2 sender, ICoreWebView2WebMessageReceivedEventArgs args);
+        int Invoke(IntPtr sender, IntPtr args);
     }
 
     [ComImport]
@@ -107,7 +107,7 @@ namespace PartabWindowHost
     internal interface ICoreWebView2PermissionRequestedEventHandler
     {
         [PreserveSig]
-        int Invoke(ICoreWebView2 sender, ICoreWebView2PermissionRequestedEventArgs args);
+        int Invoke(IntPtr sender, IntPtr args);
     }
 
     [ComImport]
@@ -245,6 +245,15 @@ namespace PartabWindowHost
             [MarshalAs(UnmanagedType.LPWStr)] string userDataFolder,
             IntPtr environmentOptions,
             ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler handler);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        public delegate int TryGetWebMessageAsStringFn(IntPtr thisPtr, out IntPtr strPtr);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        public delegate int GetUriFn(IntPtr thisPtr, out IntPtr strPtr);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        public delegate int PutPermissionStateFn(IntPtr thisPtr, int state);
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         public static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string appId);
@@ -488,9 +497,9 @@ namespace PartabWindowHost
             }
         }
 
-        protected override void OnShown(EventArgs e)
+        protected override void OnLoad(EventArgs e)
         {
-            base.OnShown(e);
+            base.OnLoad(e);
             InitWebView2();
         }
 
@@ -582,27 +591,44 @@ namespace PartabWindowHost
             return 0;
         }
 
-        int ICoreWebView2PermissionRequestedEventHandler.Invoke(ICoreWebView2 sender, ICoreWebView2PermissionRequestedEventArgs args)
+        int ICoreWebView2PermissionRequestedEventHandler.Invoke(IntPtr sender, IntPtr args)
         {
             try
             {
-                string uri;
-                args.get_Uri(out uri);
-                if (!string.IsNullOrEmpty(uri) && uri.StartsWith("http://localhost:", StringComparison.OrdinalIgnoreCase))
+                if (args == IntPtr.Zero) return 0;
+                IntPtr vtable = Marshal.ReadIntPtr(args);
+                Native.GetUriFn getUri = (Native.GetUriFn)Marshal.GetDelegateForFunctionPointer(
+                    Marshal.ReadIntPtr(vtable, 3 * IntPtr.Size), typeof(Native.GetUriFn));
+                IntPtr uriPtr;
+                if (getUri(args, out uriPtr) == 0 && uriPtr != IntPtr.Zero)
                 {
-                    args.put_State(1); // COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                    string uri = Marshal.PtrToStringUni(uriPtr);
+                    Marshal.FreeCoTaskMem(uriPtr);
+                    if (!string.IsNullOrEmpty(uri) && uri.StartsWith("http://localhost:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Native.PutPermissionStateFn putState = (Native.PutPermissionStateFn)Marshal.GetDelegateForFunctionPointer(
+                            Marshal.ReadIntPtr(vtable, 7 * IntPtr.Size), typeof(Native.PutPermissionStateFn));
+                        putState(args, 1); // COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                    }
                 }
             }
             catch { }
             return 0;
         }
 
-        int ICoreWebView2WebMessageReceivedEventHandler.Invoke(ICoreWebView2 sender, ICoreWebView2WebMessageReceivedEventArgs args)
+        int ICoreWebView2WebMessageReceivedEventHandler.Invoke(IntPtr sender, IntPtr args)
         {
             try
             {
-                string msg;
-                if (args.TryGetWebMessageAsString(out msg) != 0 || string.IsNullOrEmpty(msg)) return 0;
+                if (args == IntPtr.Zero) return 0;
+                IntPtr vtable = Marshal.ReadIntPtr(args);
+                Native.TryGetWebMessageAsStringFn tryGetMsg = (Native.TryGetWebMessageAsStringFn)Marshal.GetDelegateForFunctionPointer(
+                    Marshal.ReadIntPtr(vtable, 5 * IntPtr.Size), typeof(Native.TryGetWebMessageAsStringFn));
+                IntPtr strPtr;
+                if (tryGetMsg(args, out strPtr) != 0 || strPtr == IntPtr.Zero) return 0;
+                string msg = Marshal.PtrToStringUni(strPtr);
+                Marshal.FreeCoTaskMem(strPtr);
+                if (string.IsNullOrEmpty(msg)) return 0;
 
                 if (msg == "window:minimize")
                 {
@@ -724,6 +750,7 @@ namespace PartabWindowHost
             string relaunchExe = Path.Combine(exeDir, "partab.exe");
             string iconPath = Path.Combine(exeDir, "partab.ico");
 
+            bool launchedByServer = false;
             for (int i = 0; i < args.Length; i++)
             {
                 string a = args[i];
@@ -735,6 +762,8 @@ namespace PartabWindowHost
                     relaunchExe = a.Substring(11);
                 else if (a.StartsWith("--icon=", StringComparison.OrdinalIgnoreCase))
                     iconPath = a.Substring(7);
+                else if (string.Equals(a, "--launched-by-server", StringComparison.OrdinalIgnoreCase))
+                    launchedByServer = true;
             }
 
             bool createdNew;
@@ -746,7 +775,10 @@ namespace PartabWindowHost
                     return 0;
                 }
 
-                EnsureBackendRunning(url, relaunchExe);
+                if (!launchedByServer)
+                {
+                    EnsureBackendRunning(url, relaunchExe);
+                }
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);

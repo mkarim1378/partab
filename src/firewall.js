@@ -35,14 +35,10 @@ export async function checkFirewallRules({ discoveryPort, httpPort }, execFn = d
   }
 
   const rules = getRequiredRules({ discoveryPort, httpPort });
-  const missing = [];
-
-  for (const rule of rules) {
-    const res = await execFn('netsh', ['advfirewall', 'firewall', 'show', 'rule', `name=${rule.name}`]);
-    if (!res.ok) {
-      missing.push(rule);
-    }
-  }
+  const results = await Promise.all(
+    rules.map((rule) => execFn('netsh', ['advfirewall', 'firewall', 'show', 'rule', `name=${rule.name}`]))
+  );
+  const missing = rules.filter((_, idx) => !results[idx].ok);
 
   return {
     supported: true,
