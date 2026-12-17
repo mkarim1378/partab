@@ -361,9 +361,6 @@ function renderPeers() {
   if (state.selectedPeerId && !state.peers.some((p) => p.id === state.selectedPeerId)) {
     state.selectedPeerId = null;
   }
-  if (!state.selectedPeerId && state.peers.length === 1) {
-    state.selectedPeerId = state.peers[0].id;
-  }
 
   const selected = getSelectedPeer();
   el.selectedPeerLabel.textContent = selected ? `مقصد: ${selected.name}` : 'هم‌تیمی انتخاب نشده';
