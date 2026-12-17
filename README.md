@@ -31,6 +31,21 @@ npm run build:installer
 ```
 خروجی‌های نهایی در مسیر `dist\partab.exe` (اجرای مستقیم) و `dist\Partab-Setup.exe` (نصاب کامل همراه با میانبر دسکتاپ، منوی استارت و حذف از طریق Windows Apps) ساخته می‌شوند.
 
+## نسخه macOS (بیلد و اجرا)
+برای ساخت باندل `.app` و فایل نصبی `.dmg` روی مک (نیازمند Node.js 22+ و Xcode Command Line Tools):
+```bash
+npm install
+npm test
+npm run build:mac
+```
+خروجی‌های نهایی در `dist/Partab.app` و `dist/Partab-<version>-macos-<arch>.dmg` ساخته می‌شوند.
+
+### نکات اجرا برای هم‌تیمی‌ها روی مک
+- فایل `Partab.app` را به پوشه `Applications` بکشید.
+- چون خروجی پیش‌فرض با امضای موقت (Ad-hoc) ساخته می‌شود، در اولین اجرا اگر macOS هشدار Gatekeeper داد، از **System Settings → Privacy & Security → Open Anyway** تایید کنید (یا در Terminal دستور `xattr -cr /Applications/Partab.app` را بزنید).
+- در اولین اجرا، دسترسی **Local Network** را تایید کنید تا کشف خودکار هم‌تیمی‌ها (`UDP 41234`) و انتقال فایل (`TCP 41235`) انجام شود.
+- تنظیمات و لاگ در `~/Library/Application Support/Partab` و فایل‌های دریافتی در `~/Downloads/Partab` ذخیره می‌شوند.
+
 ## تست و بنچمارک سرعت
 ```powershell
 # اجرای تست‌های خودکار
