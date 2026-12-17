@@ -1510,6 +1510,8 @@ function bindEvents() {
     document.body.innerHTML = '<div class="closed-screen"><h2>پرتاب بسته شد</h2><p class="muted">برای اجرای دوباره، برنامه پرتاب را باز کنید.</p></div>';
     if (window.chrome?.webview) {
       setTimeout(() => window.chrome.webview.postMessage('window:quit'), 150);
+    } else if (window.webkit?.messageHandlers?.partab) {
+      setTimeout(() => window.webkit.messageHandlers.partab.postMessage('window:quit'), 150);
     } else {
       setTimeout(() => { try { window.close(); } catch {} }, 250);
     }

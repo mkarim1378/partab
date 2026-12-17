@@ -46,16 +46,37 @@ function getDefaultWindowsBrowserOrder() {
 }
 
 /**
- * Locate an installed Chromium browser binary on Windows to launch a dedicated app window.
+ * Candidate macOS paths for Chromium-based browsers supporting `--app=<url>`.
+ */
+export function getMacBrowserCandidates(env = process.env) {
+  const home = env.HOME || '';
+  const appDirs = ['/Applications', home ? path.posix.join(home, 'Applications') : ''].filter(Boolean);
+
+  return {
+    chrome: appDirs.map((d) => path.posix.join(d, 'Google Chrome.app', 'Contents', 'MacOS', 'Google Chrome')),
+    edge: appDirs.map((d) => path.posix.join(d, 'Microsoft Edge.app', 'Contents', 'MacOS', 'Microsoft Edge')),
+    brave: appDirs.map((d) => path.posix.join(d, 'Brave Browser.app', 'Contents', 'MacOS', 'Brave Browser')),
+  };
+}
+
+/**
+ * Locate an installed Chromium browser binary on Windows or macOS to launch a dedicated app window.
  */
 export function findChromiumAppBrowser({
   platform = process.platform,
   env = process.env,
   existsFn = fs.existsSync,
-  order = platform === 'win32' ? getDefaultWindowsBrowserOrder() : [],
+  order = platform === 'win32' ? getDefaultWindowsBrowserOrder() : ['chrome', 'edge', 'brave'],
 } = {}) {
-  if (platform !== 'win32') return null;
-  const candidates = getWindowsBrowserCandidates(env);
+  let candidates;
+  if (platform === 'win32') {
+    candidates = getWindowsBrowserCandidates(env);
+  } else if (platform === 'darwin') {
+    candidates = getMacBrowserCandidates(env);
+  } else {
+    return null;
+  }
+
   for (const family of order) {
     for (const exePath of candidates[family] || []) {
       if (existsFn(exePath)) return exePath;
@@ -65,8 +86,8 @@ export function findChromiumAppBrowser({
 }
 
 /**
- * Resolve native frameless WebView2 window host (`partab-ui.exe`) and icon on Windows.
- * Prefers the installed sibling binary, or extracts embedded SEA assets into `<configDir>/bin`.
+ * Resolve native desktop window host (`partab-ui.exe` on Windows, `partab-ui` on macOS).
+ * Prefers an installed sibling binary, or extracts embedded SEA assets into `<configDir>/bin`.
  */
 export function resolveNativeWindowHost({
   platform = process.platform,
@@ -76,15 +97,17 @@ export function resolveNativeWindowHost({
   getAssetFn = (name) => Buffer.from(sea.getRawAsset(name)),
   existsFn = fs.existsSync,
 } = {}) {
-  if (platform !== 'win32') return null;
+  if (platform !== 'win32' && platform !== 'darwin') return null;
 
+  const isWin = platform === 'win32';
+  const uiBinaryName = isWin ? 'partab-ui.exe' : 'partab-ui';
   const execDir = path.dirname(execPath);
-  const siblingExe = path.join(execDir, 'partab-ui.exe');
-  const siblingIcon = path.join(execDir, 'partab.ico');
+  const siblingExe = path.join(execDir, uiBinaryName);
+  const siblingIcon = isWin ? path.join(execDir, 'partab.ico') : '';
   if (existsFn(siblingExe)) {
     return {
       executable: siblingExe,
-      iconPath: existsFn(siblingIcon) ? siblingIcon : '',
+      iconPath: siblingIcon && existsFn(siblingIcon) ? siblingIcon : '',
       relaunchExe: execPath,
     };
   }
@@ -94,17 +117,23 @@ export function resolveNativeWindowHost({
   try {
     const binDir = path.join(configDir, 'bin');
     fs.mkdirSync(binDir, { recursive: true });
-    const extractedExe = path.join(binDir, 'partab-ui.exe');
-    const extractedIcon = path.join(binDir, 'partab.ico');
+    const extractedExe = path.join(binDir, uiBinaryName);
 
-    const exeBuf = getAssetFn('partab-ui.exe');
+    const exeBuf = getAssetFn(uiBinaryName);
     if (!existsFn(extractedExe) || fs.statSync(extractedExe).size !== exeBuf.length) {
       fs.writeFileSync(extractedExe, exeBuf);
+      if (!isWin) fs.chmodSync(extractedExe, 0o755);
     }
-    const icoBuf = getAssetFn('partab.ico');
-    if (!existsFn(extractedIcon) || fs.statSync(extractedIcon).size !== icoBuf.length) {
-      fs.writeFileSync(extractedIcon, icoBuf);
+
+    let extractedIcon = '';
+    if (isWin) {
+      extractedIcon = path.join(binDir, 'partab.ico');
+      const icoBuf = getAssetFn('partab.ico');
+      if (!existsFn(extractedIcon) || fs.statSync(extractedIcon).size !== icoBuf.length) {
+        fs.writeFileSync(extractedIcon, icoBuf);
+      }
     }
+
     return {
       executable: extractedExe,
       iconPath: extractedIcon,
@@ -116,21 +145,28 @@ export function resolveNativeWindowHost({
 }
 
 /**
- * Open Partab in a dedicated standalone desktop window (native WebView2 frameless host on Windows,
+ * Open Partab in a dedicated standalone desktop window (native WebView2/WKWebView host,
  * falling back to Chromium `--app` mode or the OS default browser).
  */
 export function openAppWindow(url, { configDir } = {}) {
-  if (process.platform === 'win32') {
+  const isWin = process.platform === 'win32';
+  const isMac = process.platform === 'darwin';
+
+  if (isWin || isMac) {
     const nativeHost = resolveNativeWindowHost({ configDir });
     if (nativeHost) {
       const args = [`--url=${url}`, `--relaunch=${nativeHost.relaunchExe}`, '--launched-by-server'];
-      if (configDir) {
+      if (isWin && configDir) {
         args.push(`--user-data-dir=${path.join(configDir, 'webview2-profile')}`);
       }
       if (nativeHost.iconPath) {
         args.push(`--icon=${nativeHost.iconPath}`);
       }
-      const child = spawn(nativeHost.executable, args, { detached: true, stdio: 'ignore', windowsHide: true });
+      const child = spawn(nativeHost.executable, args, {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: isWin,
+      });
       child.on('error', () => {});
       child.unref();
       return { mode: 'native-webview', executable: nativeHost.executable };
@@ -142,22 +178,29 @@ export function openAppWindow(url, { configDir } = {}) {
       if (configDir) {
         args.push(`--user-data-dir=${path.join(configDir, 'app-profile')}`);
       }
-      const child = spawn(browserExe, args, { detached: true, stdio: 'ignore', windowsHide: true });
+      const child = spawn(browserExe, args, {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: isWin,
+      });
       child.on('error', () => {});
       child.unref();
       return { mode: 'app-window', executable: browserExe };
     }
-    const child = spawn('rundll32.exe', ['url.dll,FileProtocolHandler', url], {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-    });
-    child.on('error', () => {});
-    child.unref();
-    return { mode: 'browser', executable: 'rundll32.exe' };
+
+    if (isWin) {
+      const child = spawn('rundll32.exe', ['url.dll,FileProtocolHandler', url], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.on('error', () => {});
+      child.unref();
+      return { mode: 'browser', executable: 'rundll32.exe' };
+    }
   }
 
-  const [cmd, args] = process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+  const [cmd, args] = isMac ? ['open', [url]] : ['xdg-open', [url]];
   const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
   child.on('error', () => {});
   child.unref();

@@ -3,7 +3,12 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { findChromiumAppBrowser, getWindowsBrowserCandidates, resolveNativeWindowHost } from '../src/window.js';
+import {
+  findChromiumAppBrowser,
+  getMacBrowserCandidates,
+  getWindowsBrowserCandidates,
+  resolveNativeWindowHost,
+} from '../src/window.js';
 
 test('getWindowsBrowserCandidates resolves Chrome, Edge, and Brave paths', () => {
   const candidates = getWindowsBrowserCandidates({
@@ -84,6 +89,52 @@ test('resolveNativeWindowHost prefers sibling binary and falls back to SEA extra
     assert.equal(extracted.executable, path.join(tmpDir, 'cfg', 'bin', 'partab-ui.exe'));
     assert.equal(extracted.iconPath, path.join(tmpDir, 'cfg', 'bin', 'partab.ico'));
     assert.equal(await fsp.readFile(extracted.executable, 'utf8'), 'asset:partab-ui.exe');
+  } finally {
+    await fsp.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('getMacBrowserCandidates and findChromiumAppBrowser locate macOS Chromium browsers', () => {
+  const candidates = getMacBrowserCandidates({ HOME: '/Users/alice' });
+  assert.ok(candidates.chrome.includes('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'));
+  assert.ok(candidates.chrome.includes('/Users/alice/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'));
+
+  const braveMac = '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser';
+  assert.equal(
+    findChromiumAppBrowser({
+      platform: 'darwin',
+      env: { HOME: '/Users/alice' },
+      existsFn: (p) => p === braveMac,
+    }),
+    braveMac
+  );
+});
+
+test('resolveNativeWindowHost prefers sibling binary and falls back to SEA extraction on darwin', async () => {
+  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'partab-machost-'));
+  try {
+    const execPath = path.join(tmpDir, 'Partab.app', 'Contents', 'MacOS', 'partab');
+    const siblingUi = path.join(tmpDir, 'Partab.app', 'Contents', 'MacOS', 'partab-ui');
+    await fsp.mkdir(path.dirname(execPath), { recursive: true });
+    await fsp.writeFile(siblingUi, 'mac-ui');
+
+    const direct = resolveNativeWindowHost({ platform: 'darwin', execPath, configDir: tmpDir });
+    assert.deepEqual(direct, {
+      executable: siblingUi,
+      iconPath: '',
+      relaunchExe: execPath,
+    });
+
+    const extracted = resolveNativeWindowHost({
+      platform: 'darwin',
+      execPath: path.join(tmpDir, 'standalone', 'partab'),
+      configDir: path.join(tmpDir, 'cfg'),
+      isSea: true,
+      getAssetFn: (name) => Buffer.from(`asset:${name}`),
+    });
+    assert.equal(extracted.executable, path.join(tmpDir, 'cfg', 'bin', 'partab-ui'));
+    assert.equal(extracted.iconPath, '');
+    assert.equal(await fsp.readFile(extracted.executable, 'utf8'), 'asset:partab-ui');
   } finally {
     await fsp.rm(tmpDir, { recursive: true, force: true });
   }
