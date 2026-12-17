@@ -8,6 +8,10 @@ const state = {
 };
 
 const el = {
+  customTitlebar: document.getElementById('customTitlebar'),
+  tbMinBtn: document.getElementById('tbMinBtn'),
+  tbMaxBtn: document.getElementById('tbMaxBtn'),
+  tbCloseBtn: document.getElementById('tbCloseBtn'),
   nameChipBtn: document.getElementById('nameChipBtn'),
   myStatusDot: document.querySelector('#nameChipBtn .status-dot'),
   myNameDisplay: document.getElementById('myNameDisplay'),
@@ -21,6 +25,7 @@ const el = {
   openDownloadsBtn: document.getElementById('openDownloadsBtn'),
   autostartRow: document.getElementById('autostartRow'),
   autostartToggle: document.getElementById('autostartToggle'),
+  requireConfirmToggle: document.getElementById('requireConfirmToggle'),
   soundToggle: document.getElementById('soundToggle'),
   notifBtn: document.getElementById('notifBtn'),
   installAppBtn: document.getElementById('installAppBtn'),
@@ -63,6 +68,9 @@ const el = {
   confirmQuitModal: document.getElementById('confirmQuitModal'),
   confirmQuitCancelBtn: document.getElementById('confirmQuitCancelBtn'),
   confirmQuitOkBtn: document.getElementById('confirmQuitOkBtn'),
+  receiveModeModal: document.getElementById('receiveModeModal'),
+  receiveAutoBtn: document.getElementById('receiveAutoBtn'),
+  receiveConfirmBtn: document.getElementById('receiveConfirmBtn'),
 };
 
 const BASE_TITLE = document.title;
@@ -289,7 +297,7 @@ function reconcileList(container, items, getKey, createEl, updateEl) {
       node.classList.add('card-enter');
     }
     updateEl(node, item);
-    if (node.nextElementSibling !== anchor) {
+    if (node.parentElement !== container || node.nextElementSibling !== anchor) {
       container.insertBefore(node, anchor);
     }
     anchor = node;
@@ -312,15 +320,25 @@ function renderHeader() {
   }
   el.autostartRow.classList.toggle('hidden', state.self.autostart === null || state.self.autostart === undefined);
   el.autostartToggle.checked = Boolean(state.self.autostart);
+  if (el.requireConfirmToggle) {
+    el.requireConfirmToggle.checked = Boolean(state.self.requireConfirm);
+  }
   el.downloadDirText.textContent = state.transfers.downloadDir || '';
   el.firewallBanner.classList.toggle('hidden', state.self.firewallOk !== false);
   updateNotificationUi();
 
   if (state.self.needsName && modalMode !== 'mandatory') {
+    closeReceiveModeModal();
     setSettingsOpen(false);
     openNameModal({ mandatory: true });
   } else if (!state.self.needsName && modalMode === 'mandatory') {
     closeNameModal();
+  }
+
+  if (!state.self.needsName && modalMode === null && state.self.needsConfirmChoice) {
+    openReceiveModeModal();
+  } else if (!state.self.needsConfirmChoice && el.receiveModeModal && !el.receiveModeModal.classList.contains('hidden')) {
+    closeReceiveModeModal();
   }
 }
 
@@ -351,7 +369,7 @@ function renderPeers() {
   const selected = getSelectedPeer();
   el.selectedPeerLabel.textContent = selected ? `مقصد: ${selected.name}` : 'هم‌تیمی انتخاب نشده';
   el.selectedPeerLabel.className = selected ? 'badge badge-ok' : 'badge badge-muted';
-  el.sendPeerBtn.disabled = !selected || state.queuedFiles.length === 0;
+  el.sendPeerBtn.disabled = state.queuedFiles.length === 0;
 
   const query = state.peerFilter.trim().toLowerCase();
   const visiblePeers = query
@@ -434,7 +452,7 @@ function renderQueue() {
     el.queueList.innerHTML += `<li class="muted">و ${state.queuedFiles.length - 50} فایل دیگر...</li>`;
   }
 
-  el.sendPeerBtn.disabled = !getSelectedPeer();
+  el.sendPeerBtn.disabled = state.queuedFiles.length === 0;
 }
 
 function statusBadge(status) {
@@ -484,9 +502,33 @@ function renderReceivedFiles(offer) {
     </div>`;
 }
 
+let receiveModeCloseTimer = null;
+
+function openReceiveModeModal() {
+  if (!el.receiveModeModal || !el.receiveModeModal.classList.contains('hidden')) return;
+  clearTimeout(receiveModeCloseTimer);
+  setSettingsOpen(false);
+  el.receiveModeModal.classList.remove('hidden', 'is-closing');
+  document.body.classList.add('modal-open');
+  requestAnimationFrame(() => el.receiveAutoBtn?.focus());
+}
+
+function closeReceiveModeModal() {
+  if (!el.receiveModeModal || el.receiveModeModal.classList.contains('hidden')) return;
+  el.receiveModeModal.classList.add('is-closing');
+  if (modalMode === null && el.confirmQuitModal.classList.contains('hidden')) {
+    document.body.classList.remove('modal-open');
+  }
+  receiveModeCloseTimer = setTimeout(() => {
+    el.receiveModeModal.classList.add('hidden');
+    el.receiveModeModal.classList.remove('is-closing');
+  }, 210);
+}
+
 // Offers already completed/seen before this page loaded; null until the first snapshot arrives.
 let announcedOffers = null;
 let seenPendingOffers = null;
+let seenIncomingOffers = null;
 
 function announceCompletedOffers() {
   const incoming = state.transfers.incoming || [];
@@ -494,6 +536,18 @@ function announceCompletedOffers() {
   const pending = incoming.filter((o) => o.status === 'pending');
 
   document.title = pending.length > 0 ? `(${pending.length} درخواست جدید) ${BASE_TITLE}` : BASE_TITLE;
+
+  if (seenIncomingOffers === null) {
+    seenIncomingOffers = new Set(incoming.map((o) => o.id));
+  } else {
+    for (const offer of incoming) {
+      if (seenIncomingOffers.has(offer.id)) continue;
+      seenIncomingOffers.add(offer.id);
+      if (offer.status === 'accepted' || offer.status === 'transferring') {
+        playChime();
+      }
+    }
+  }
 
   if (seenPendingOffers === null) {
     seenPendingOffers = new Set(pending.map((o) => o.id));
@@ -808,8 +862,12 @@ function uploadBlob(url, blob, sendHandle = null) {
 }
 
 async function sendQueueToSelectedPeer() {
+  if (state.queuedFiles.length === 0) return;
   const peer = getSelectedPeer();
-  if (!peer || state.queuedFiles.length === 0) return;
+  if (!peer) {
+    showBanner(state.peers.length === 0 ? 'هم‌تیمی آنلاینی در شبکه پیدا نشد.' : 'لطفاً ابتدا یک هم‌تیمی را از فهرست انتخاب کنید.');
+    return;
+  }
 
   const filesToSend = [...state.queuedFiles];
   const filesPayload = filesToSend.map((item) => ({
@@ -923,7 +981,8 @@ async function createShareFromQueue() {
   } catch (err) {
     if (createdToken) {
       await fetch(`/api/shares/${encodeURIComponent(createdToken)}`, { method: 'DELETE' }).catch(() => {});
-    } else if (state.queuedFiles.length === 0) {
+    }
+    if (state.queuedFiles.length === 0) {
       state.queuedFiles = filesToShare;
       renderQueue();
     }
@@ -1009,7 +1068,9 @@ function bindEvents() {
   document.addEventListener('keydown', (e) => {
     const activeModal = !el.confirmQuitModal.classList.contains('hidden')
       ? el.confirmQuitModal
-      : (!el.nameModal.classList.contains('hidden') ? el.nameModal : null);
+      : (!el.receiveModeModal.classList.contains('hidden')
+        ? el.receiveModeModal
+        : (!el.nameModal.classList.contains('hidden') ? el.nameModal : null));
 
     if (e.key === 'Tab' && activeModal) {
       const focusables = Array.from(
@@ -1377,6 +1438,55 @@ function bindEvents() {
     }
   });
 
+  if (el.requireConfirmToggle) {
+    el.requireConfirmToggle.addEventListener('change', async () => {
+      const nextValue = el.requireConfirmToggle.checked;
+      try {
+        const res = await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ requireConfirm: nextValue, confirmPromptAnswered: true }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (state.self) {
+          state.self.requireConfirm = nextValue;
+          state.self.needsConfirmChoice = false;
+        }
+      } catch {
+        el.requireConfirmToggle.checked = !nextValue;
+        showBanner('ذخیره تنظیم تایید دریافت ناموفق بود.');
+      }
+    });
+  }
+
+  async function saveReceiveModeChoice(requireConfirm) {
+    el.receiveAutoBtn.disabled = true;
+    el.receiveConfirmBtn.disabled = true;
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requireConfirm, confirmPromptAnswered: true }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (state.self) {
+        state.self.requireConfirm = requireConfirm;
+        state.self.needsConfirmChoice = false;
+      }
+      if (el.requireConfirmToggle) el.requireConfirmToggle.checked = requireConfirm;
+      closeReceiveModeModal();
+      showBanner(requireConfirm ? 'تایید دستی پیش از دریافت فعال شد ✓' : 'دریافت خودکار فایل‌ها فعال شد ✓');
+    } catch {
+      showBanner('ذخیره تنظیم دریافت ناموفق بود.');
+    } finally {
+      el.receiveAutoBtn.disabled = false;
+      el.receiveConfirmBtn.disabled = false;
+    }
+  }
+
+  el.receiveAutoBtn?.addEventListener('click', () => saveReceiveModeChoice(false));
+  el.receiveConfirmBtn?.addEventListener('click', () => saveReceiveModeChoice(true));
+
   function openConfirmQuitModal() {
     setSettingsOpen(false);
     el.confirmQuitModal.classList.remove('hidden', 'is-closing');
@@ -1498,5 +1608,36 @@ window.addEventListener('appinstalled', () => {
   showBanner('اپ پرتاب نصب شد ✓');
 });
 
+function initDesktopTitlebar() {
+  const webview = window.chrome?.webview;
+  if (!webview || !el.customTitlebar) return;
+
+  el.customTitlebar.classList.remove('hidden');
+  document.body.classList.add('is-desktop-window');
+
+  el.tbMinBtn?.addEventListener('click', () => webview.postMessage('window:minimize'));
+  el.tbMaxBtn?.addEventListener('click', () => webview.postMessage('window:maximize'));
+  el.tbCloseBtn?.addEventListener('click', () => webview.postMessage('window:close'));
+
+  el.customTitlebar.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || e.target.closest('.titlebar-controls')) return;
+    webview.postMessage('window:drag');
+  });
+
+  el.customTitlebar.addEventListener('dblclick', (e) => {
+    if (e.target.closest('.titlebar-controls')) return;
+    webview.postMessage('window:maximize');
+  });
+
+  webview.addEventListener('message', (e) => {
+    if (e.data === 'window:state:maximized' || e.data === 'window:state:normal') {
+      const isMax = e.data === 'window:state:maximized';
+      el.tbMaxBtn?.querySelector('.tb-icon-max')?.classList.toggle('hidden', isMax);
+      el.tbMaxBtn?.querySelector('.tb-icon-restore')?.classList.toggle('hidden', !isMax);
+    }
+  });
+}
+
+initDesktopTitlebar();
 bindEvents();
 connectEvents();

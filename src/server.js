@@ -127,6 +127,8 @@ export function createPartabServer({ config, discovery, transfers, firewallState
       port: config.httpPort,
       platform: process.platform,
       needsName: Boolean(settings && !settings.get('name') && !process.env.PARTAB_NAME),
+      requireConfirm: settings ? settings.get('requireConfirm') === true : true,
+      needsConfirmChoice: Boolean(settings && settings.get('confirmPromptAnswered') !== true),
       autostart: isAutostartSupported() ? settings?.get('autostart') !== false : null,
       firewallOk: firewallState.ok !== false,
       interfaces: getLocalLanInterfaces(),
@@ -220,6 +222,12 @@ export function createPartabServer({ config, discovery, transfers, firewallState
         if (typeof body.autostart === 'boolean' && isAutostartSupported()) {
           await setAutostart(body.autostart);
           settings?.update({ autostart: body.autostart });
+        }
+        if (typeof body.requireConfirm === 'boolean') {
+          settings?.update({ requireConfirm: body.requireConfirm });
+        }
+        if (typeof body.confirmPromptAnswered === 'boolean') {
+          settings?.update({ confirmPromptAnswered: body.confirmPromptAnswered });
         }
         broadcastState();
         sendJson(res, 200, { ok: true, name: discovery.name });
@@ -472,7 +480,11 @@ export function createPartabServer({ config, discovery, transfers, firewallState
           },
           files: body.files,
         });
-        sendJson(res, 200, { offerId: offer.id, receiver: { name: discovery.name, hostname } });
+        const requireConfirm = settings ? settings.get('requireConfirm') === true : true;
+        if (!requireConfirm) {
+          transfers.respondToOffer(offer.id, true);
+        }
+        sendJson(res, 200, { offerId: offer.id, status: offer.status, receiver: { name: discovery.name, hostname } });
         return;
       }
 

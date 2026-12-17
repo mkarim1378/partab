@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { inject } from 'postject';
 import { PUBLIC_ASSETS } from '../src/assets.js';
+import { compileWindowHost, generateIcoFromPng } from './win-build-utils.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -43,9 +44,23 @@ export async function buildExe({
   const bundlePath = path.join(workDir, 'partab.cjs');
   const seaConfigPath = path.join(workDir, 'sea-config.json');
   const blobPath = path.join(workDir, 'partab.blob');
+  const icoPath = path.join(workDir, 'partab.ico');
+  const uiHostPath = path.join(workDir, 'partab-ui.exe');
 
   await fsp.mkdir(path.dirname(outPath), { recursive: true });
   await fsp.mkdir(workDir, { recursive: true });
+
+  const seaAssets = Object.fromEntries(
+    Object.values(PUBLIC_ASSETS).map((rel) => [rel, path.join(ROOT, 'public', rel)])
+  );
+
+  if (process.platform === 'win32') {
+    console.log('0/4 Building native Partab desktop window host (partab-ui.exe)...');
+    generateIcoFromPng(path.join(ROOT, 'public', 'icons', 'icon-512.png'), icoPath);
+    compileWindowHost({ rootDir: ROOT, icoPath, outPath: uiHostPath });
+    seaAssets['partab.ico'] = icoPath;
+    seaAssets['partab-ui.exe'] = uiHostPath;
+  }
 
   console.log('1/4 Bundling Partab into single CommonJS entry...');
   await esbuild.build({
@@ -66,9 +81,7 @@ export async function buildExe({
     output: blobPath,
     disableExperimentalSEAWarning: true,
     useCodeCache: true,
-    assets: Object.fromEntries(
-      Object.values(PUBLIC_ASSETS).map((rel) => [rel, path.join(ROOT, 'public', rel)])
-    ),
+    assets: seaAssets,
   };
   await fsp.writeFile(seaConfigPath, JSON.stringify(seaConfig, null, 2));
   execFileSync(process.execPath, ['--experimental-sea-config', seaConfigPath], { stdio: 'inherit' });
@@ -93,6 +106,8 @@ export async function buildExe({
     fsp.rm(bundlePath, { force: true }),
     fsp.rm(seaConfigPath, { force: true }),
     fsp.rm(blobPath, { force: true }),
+    fsp.rm(icoPath, { force: true }),
+    fsp.rm(uiHostPath, { force: true }),
   ]);
 
   const stat = await fsp.stat(outPath);

@@ -74,6 +74,75 @@ body {
   animation: orbDrift2 13s ease-in-out infinite alternate;
 }
 
+.titlebar {
+  position: sticky;
+  top: 0;
+  z-index: 80;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 6px 0 12px;
+  background: rgba(11, 15, 28, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.titlebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.titlebar-brand img {
+  display: block;
+  border-radius: 5px;
+}
+
+.titlebar-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--text);
+}
+
+.titlebar-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.titlebar-btn {
+  width: 34px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.titlebar-btn:hover {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--text);
+}
+
+.titlebar-btn-close:hover {
+  background: rgba(239, 68, 68, 0.85);
+  color: #ffffff;
+}
+
+body.is-desktop-window .app-shell {
+  padding-top: 14px;
+}
+
 .app-shell {
   position: relative;
   z-index: 1;
@@ -86,7 +155,76 @@ body {
   transition: filter 0.35s var(--ease-out), transform 0.35s var(--ease-out);
 }
 
-body.modal-open .app-shell {
+body.modal-open .titlebar {
+  position: sticky;
+  top: 0;
+  z-index: 80;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 6px 0 12px;
+  background: rgba(11, 15, 28, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.titlebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.titlebar-brand img {
+  display: block;
+  border-radius: 5px;
+}
+
+.titlebar-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--text);
+}
+
+.titlebar-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.titlebar-btn {
+  width: 34px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.titlebar-btn:hover {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--text);
+}
+
+.titlebar-btn-close:hover {
+  background: rgba(239, 68, 68, 0.85);
+  color: #ffffff;
+}
+
+body.is-desktop-window .app-shell {
+  padding-top: 14px;
+}
+
+.app-shell {
   filter: blur(6px) brightness(0.75);
   transform: scale(0.985);
   pointer-events: none;
@@ -1100,6 +1238,84 @@ a.btn {
   text-align: center;
   gap: 12px;
   animation: modalIn 0.34s var(--ease-spring) both;
+}
+
+.modal-card-wide {
+  max-width: 450px;
+}
+
+.modal-choices {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.choice-btn {
+  font-family: inherit;
+  width: 100%;
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 13px 15px;
+  border-radius: 14px;
+  background: rgba(21, 27, 46, 0.85);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  cursor: pointer;
+  transition: transform 0.2s var(--ease-spring), border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.choice-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: rgba(213, 184, 235, 0.6);
+  background: rgba(28, 35, 60, 0.96);
+}
+
+.choice-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.choice-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.choice-btn-recommended {
+  background: linear-gradient(135deg, rgba(167, 126, 232, 0.18), rgba(143, 106, 232, 0.12));
+  border-color: rgba(180, 155, 240, 0.55);
+  box-shadow: 0 8px 24px -10px rgba(143, 106, 232, 0.35);
+}
+
+.choice-btn-recommended:hover:not(:disabled) {
+  border-color: var(--lavender);
+  background: linear-gradient(135deg, rgba(167, 126, 232, 0.26), rgba(143, 106, 232, 0.18));
+}
+
+.choice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.choice-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.choice-desc {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.modal-footnote {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: var(--muted);
 }
 
 .modal-backdrop.is-closing .modal-card {

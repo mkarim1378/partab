@@ -13,8 +13,8 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("پرتاب")]
-[assembly: AssemblyDescription("نصب‌کننده ابزار انتقال فایل شبکه داخلی پرتاب")]
+[assembly: AssemblyTitle("Partab")]
+[assembly: AssemblyDescription("نصب‌کننده ابزار انتقال فایل شبکه داخلی Partab")]
 [assembly: AssemblyProduct("Partab")]
 [assembly: AssemblyVersion("0.1.0.0")]
 
@@ -157,6 +157,15 @@ namespace PartabInstaller
             }
             catch { }
 
+            Process[] uiProcs = Process.GetProcessesByName("partab-ui");
+            for (int i = 0; i < uiProcs.Length; i++)
+            {
+                Process p = uiProcs[i];
+                try { p.Kill(); p.WaitForExit(2000); }
+                catch { }
+                finally { p.Dispose(); }
+            }
+
             Process[] procs = Process.GetProcessesByName("partab");
             for (int i = 0; i < procs.Length; i++)
             {
@@ -225,56 +234,78 @@ namespace PartabInstaller
 
             Directory.CreateDirectory(installDir);
             string exePath = Path.Combine(installDir, "partab.exe");
+            string uiExePath = Path.Combine(installDir, "partab-ui.exe");
             string iconPath = Path.Combine(installDir, "partab.ico");
             string uninstallPath = Path.Combine(installDir, "uninstall.exe");
 
-            onProgress(28, 1, "در حال استخراج فایل‌های برنامه...");
+            onProgress(24, 1, "در حال استخراج فایل‌های برنامه...");
             CopyResourceToFile(asm, "partab.ico", iconPath, false, ref canceled);
             if (isCanceled()) throw new OperationCanceledException("نصب توسط کاربر لغو شد.");
 
-            onProgress(42, 1, "در حال نصب ابزار حذف و بازیابی...");
+            onProgress(36, 1, "در حال نصب رابط پنجره دسکتاپ...");
+            CopyResourceToFile(asm, "partab-ui.exe", uiExePath, false, ref canceled);
+            if (isCanceled()) throw new OperationCanceledException("نصب توسط کاربر لغو شد.");
+
+            onProgress(48, 1, "در حال نصب ابزار حذف و بازیابی...");
             CopyResourceToFile(asm, "uninstall.exe", uninstallPath, false, ref canceled);
             if (isCanceled()) throw new OperationCanceledException("نصب توسط کاربر لغو شد.");
 
-            onProgress(64, 1, "در حال استخراج هسته پرتاب...");
+            onProgress(68, 1, "در حال استخراج هسته Partab...");
             CopyResourceToFile(asm, "partab.exe.gz", exePath, true, ref canceled);
             if (isCanceled()) throw new OperationCanceledException("نصب توسط کاربر لغو شد.");
 
             onProgress(82, 2, "در حال ساخت میانبرهای دسکتاپ و منوی استارت...");
+            string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            try { File.Delete(Path.Combine(desktop, "پرتاب (Partab).lnk")); } catch { }
+            try { File.Delete(Path.Combine(desktop, "پرتاب.lnk")); } catch { }
             if (createDesktopShortcut)
             {
-                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
                 ShortcutHelper.Create(
-                    Path.Combine(desktop, "پرتاب (Partab).lnk"),
+                    Path.Combine(desktop, "Partab.lnk"),
                     exePath,
                     installDir,
                     iconPath,
-                    "پرتاب — انتقال فایل شبکه داخلی");
+                    "Partab — انتقال فایل شبکه داخلی");
             }
 
+            string programsMenu = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+            try
+            {
+                string legacyMenuFolder = Path.Combine(programsMenu, "پرتاب");
+                if (Directory.Exists(legacyMenuFolder)) Directory.Delete(legacyMenuFolder, true);
+            }
+            catch { }
             if (createStartMenuShortcut)
             {
-                string programsMenu = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
-                string menuFolder = Path.Combine(programsMenu, "پرتاب");
+                string menuFolder = Path.Combine(programsMenu, "Partab");
                 ShortcutHelper.Create(
-                    Path.Combine(menuFolder, "پرتاب (Partab).lnk"),
+                    Path.Combine(menuFolder, "Partab.lnk"),
                     exePath,
                     installDir,
                     iconPath,
-                    "پرتاب — انتقال فایل شبکه داخلی");
+                    "Partab — انتقال فایل شبکه داخلی");
                 ShortcutHelper.Create(
-                    Path.Combine(menuFolder, "حذف پرتاب.lnk"),
+                    Path.Combine(menuFolder, "حذف Partab.lnk"),
                     uninstallPath,
                     installDir,
                     iconPath,
-                    "حذف برنامه پرتاب");
+                    "حذف برنامه Partab");
             }
 
-            onProgress(94, 2, "در حال ثبت در برنامه‌های نصب‌شده ویندوز...");
+            onProgress(92, 2, "در حال ثبت در برنامه‌های نصب‌شده و اجرای خودکار ویندوز...");
+            try
+            {
+                using (RegistryKey runKey = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
+                {
+                    runKey.SetValue("Partab", "\"" + exePath + "\"", RegistryValueKind.String);
+                }
+            }
+            catch { }
+
             long sizeKb = new FileInfo(exePath).Length / 1024;
             using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\Partab"))
             {
-                key.SetValue("DisplayName", "پرتاب (Partab)");
+                key.SetValue("DisplayName", "Partab");
                 key.SetValue("DisplayVersion", "0.1.0");
                 key.SetValue("Publisher", "Partab");
                 key.SetValue("InstallLocation", installDir);
@@ -562,7 +593,7 @@ namespace PartabInstaller
 
         public SetupForm()
         {
-            Text = "پرتاب";
+            Text = "Partab";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(500, 498);
@@ -843,7 +874,7 @@ namespace PartabInstaller
             {
                 sfLeftRtl.Alignment = StringAlignment.Far;
                 sfLeftRtl.LineAlignment = StringAlignment.Center;
-                g.DrawString("پرتاب", topFont, tb, new RectangleF(24, 8, Width - 116, 34), sfLeftRtl);
+                g.DrawString("Partab", topFont, tb, new RectangleF(24, 8, Width - 116, 34), sfLeftRtl);
             }
 
             // Hero section: High-res floating icon on the LEFT, title & subtitle on the RIGHT (RTL)

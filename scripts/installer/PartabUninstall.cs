@@ -7,7 +7,7 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("حذف پرتاب (Partab Uninstaller)")]
+[assembly: AssemblyTitle("Partab Uninstaller")]
 [assembly: AssemblyProduct("Partab")]
 [assembly: AssemblyVersion("0.1.0.0")]
 
@@ -27,6 +27,15 @@ namespace PartabInstaller
                 Thread.Sleep(700);
             }
             catch { }
+
+            Process[] uiProcs = Process.GetProcessesByName("partab-ui");
+            for (int i = 0; i < uiProcs.Length; i++)
+            {
+                Process p = uiProcs[i];
+                try { p.Kill(); p.WaitForExit(2000); }
+                catch { }
+                finally { p.Dispose(); }
+            }
 
             Process[] procs = Process.GetProcessesByName("partab");
             for (int i = 0; i < procs.Length; i++)
@@ -106,13 +115,16 @@ namespace PartabInstaller
             catch { }
 
             string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            DeleteFileSafe(Path.Combine(desktop, "Partab.lnk"));
             DeleteFileSafe(Path.Combine(desktop, "پرتاب (Partab).lnk"));
             DeleteFileSafe(Path.Combine(desktop, "پرتاب.lnk"));
 
             string programsMenu = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+            DeleteDirSafe(Path.Combine(programsMenu, "Partab"));
             DeleteDirSafe(Path.Combine(programsMenu, "پرتاب"));
 
             DeleteFileSafe(Path.Combine(installDir, "partab.exe"));
+            DeleteFileSafe(Path.Combine(installDir, "partab-ui.exe"));
             DeleteFileSafe(Path.Combine(installDir, "partab.ico"));
 
             try

@@ -57,7 +57,7 @@ function showStartupErrorDialog(err, configDir) {
   const logPath = path.join(configDir, 'partab.log');
   const script = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show(${JSON.stringify(
     `امکان اجرای پرتاب وجود ندارد:\n\n${detail}\n\nفایل لاگ:\n${logPath}`
-  )}, 'پرتاب (Partab)', 'OK', 'Error') | Out-Null`;
+  )}, 'Partab', 'OK', 'Error') | Out-Null`;
   const encoded = Buffer.from(script, 'utf16le').toString('base64');
   try {
     spawnSync('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded], {
@@ -156,7 +156,7 @@ async function main() {
 
   const lanIp = getPrimaryLanIp();
   console.log('');
-  console.log('  🚀 Partab (پرتاب) is running!');
+  console.log('  🚀 Partab is running!');
   console.log(`  Name       : ${discovery.name} (${os.hostname()})`);
   console.log(`  Local UI   : ${localUrl}`);
   console.log(`  LAN Address: http://${lanIp}:${config.httpPort}`);

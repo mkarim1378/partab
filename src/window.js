@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import sea from 'node:sea';
 
 /**
  * Candidate Windows paths for Chromium-based browsers supporting `--app=<url>`.
@@ -64,11 +65,77 @@ export function findChromiumAppBrowser({
 }
 
 /**
- * Open Partab in a dedicated standalone desktop window (Chromium `--app` mode),
- * falling back to the OS default browser if no Chromium runtime is available.
+ * Resolve native frameless WebView2 window host (`partab-ui.exe`) and icon on Windows.
+ * Prefers the installed sibling binary, or extracts embedded SEA assets into `<configDir>/bin`.
+ */
+export function resolveNativeWindowHost({
+  platform = process.platform,
+  configDir,
+  execPath = process.execPath,
+  isSea = sea.isSea(),
+  getAssetFn = (name) => Buffer.from(sea.getRawAsset(name)),
+  existsFn = fs.existsSync,
+} = {}) {
+  if (platform !== 'win32') return null;
+
+  const execDir = path.dirname(execPath);
+  const siblingExe = path.join(execDir, 'partab-ui.exe');
+  const siblingIcon = path.join(execDir, 'partab.ico');
+  if (existsFn(siblingExe)) {
+    return {
+      executable: siblingExe,
+      iconPath: existsFn(siblingIcon) ? siblingIcon : '',
+      relaunchExe: execPath,
+    };
+  }
+
+  if (!isSea || !configDir) return null;
+
+  try {
+    const binDir = path.join(configDir, 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const extractedExe = path.join(binDir, 'partab-ui.exe');
+    const extractedIcon = path.join(binDir, 'partab.ico');
+
+    const exeBuf = getAssetFn('partab-ui.exe');
+    if (!existsFn(extractedExe) || fs.statSync(extractedExe).size !== exeBuf.length) {
+      fs.writeFileSync(extractedExe, exeBuf);
+    }
+    const icoBuf = getAssetFn('partab.ico');
+    if (!existsFn(extractedIcon) || fs.statSync(extractedIcon).size !== icoBuf.length) {
+      fs.writeFileSync(extractedIcon, icoBuf);
+    }
+    return {
+      executable: extractedExe,
+      iconPath: extractedIcon,
+      relaunchExe: execPath,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Open Partab in a dedicated standalone desktop window (native WebView2 frameless host on Windows,
+ * falling back to Chromium `--app` mode or the OS default browser).
  */
 export function openAppWindow(url, { configDir } = {}) {
   if (process.platform === 'win32') {
+    const nativeHost = resolveNativeWindowHost({ configDir });
+    if (nativeHost) {
+      const args = [`--url=${url}`, `--relaunch=${nativeHost.relaunchExe}`];
+      if (configDir) {
+        args.push(`--user-data-dir=${path.join(configDir, 'webview2-profile')}`);
+      }
+      if (nativeHost.iconPath) {
+        args.push(`--icon=${nativeHost.iconPath}`);
+      }
+      const child = spawn(nativeHost.executable, args, { detached: true, stdio: 'ignore', windowsHide: true });
+      child.on('error', () => {});
+      child.unref();
+      return { mode: 'native-webview', executable: nativeHost.executable };
+    }
+
     const browserExe = findChromiumAppBrowser();
     if (browserExe) {
       const args = [`--app=${url}`, '--no-first-run', '--no-default-browser-check', '--window-size=1080,780'];

@@ -537,3 +537,69 @@ test('wait-offer and proxy-upload failures mark outgoing transfer as failed inst
     await fsp.rm(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('default settings auto-accept incoming offers and expose needsConfirmChoice until answered', async () => {
+  const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'partab-autoaccept-'));
+  const settingsB = new SettingsStore(path.join(tmpRoot, 'cfg-b'));
+  const instA = await startTestInstance('Sender', path.join(tmpRoot, 'a'));
+  const instB = await startTestInstance('Receiver', path.join(tmpRoot, 'b'), { settings: settingsB });
+
+  try {
+    const initialState = await fetch(`http://127.0.0.1:${instB.port}/api/state`).then((r) => r.json());
+    assert.equal(initialState.self.requireConfirm, false);
+    assert.equal(initialState.self.needsConfirmChoice, true);
+
+    const payload = Buffer.from('auto-accepted-content');
+    const offer1Res = await fetch(`http://127.0.0.1:${instA.port}/api/peers/send-offer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        peerIp: '127.0.0.1',
+        peerPort: instB.port,
+        files: [{ name: 'auto.txt', relativePath: 'auto.txt', size: payload.length }],
+      }),
+    });
+    const offer1 = await offer1Res.json();
+    assert.equal(offer1Res.status, 200);
+
+    const wait1 = await fetch(
+      `http://127.0.0.1:${instA.port}/api/peers/wait-offer?peerIp=127.0.0.1&peerPort=${instB.port}&offerId=${offer1.offerId}&transferId=${offer1.transferId}`
+    ).then((r) => r.json());
+    assert.equal(wait1.status, 'accepted');
+
+    const up1 = await fetch(
+      `http://127.0.0.1:${instA.port}/api/peers/proxy-upload?peerIp=127.0.0.1&peerPort=${instB.port}&offerId=${offer1.offerId}&transferId=${offer1.transferId}&fileIndex=0`,
+      { method: 'POST', body: payload }
+    );
+    assert.equal(up1.status, 200);
+    assert.equal(await fsp.readFile(path.join(tmpRoot, 'b', 'auto.txt'), 'utf8'), 'auto-accepted-content');
+
+    // Enabling requireConfirm via /api/settings switches back to manual confirmation
+    const setRes = await fetch(`http://127.0.0.1:${instB.port}/api/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requireConfirm: true, confirmPromptAnswered: true }),
+    });
+    assert.equal(setRes.status, 200);
+
+    const updatedState = await fetch(`http://127.0.0.1:${instB.port}/api/state`).then((r) => r.json());
+    assert.equal(updatedState.self.requireConfirm, true);
+    assert.equal(updatedState.self.needsConfirmChoice, false);
+
+    const offer2Res = await fetch(`http://127.0.0.1:${instA.port}/api/peers/send-offer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        peerIp: '127.0.0.1',
+        peerPort: instB.port,
+        files: [{ name: 'manual.txt', relativePath: 'manual.txt', size: 3 }],
+      }),
+    });
+    const offer2 = await offer2Res.json();
+    assert.equal(instB.transfers.incomingOffers.get(offer2.offerId).status, 'pending');
+  } finally {
+    await instA.stop();
+    await instB.stop();
+    await fsp.rm(tmpRoot, { recursive: true, force: true });
+  }
+});

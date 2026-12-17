@@ -20,7 +20,7 @@ export function isAutostartSupported() {
 }
 
 function commandLine() {
-  return `"${process.execPath}" --no-open`;
+  return `"${process.execPath}"`;
 }
 
 /**
