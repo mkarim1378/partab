@@ -5,10 +5,11 @@ import path from 'node:path';
 /**
  * Per-user folder for Partab settings and logs (survives restarts and exe updates).
  */
-export function getConfigDir(env = process.env) {
+export function getConfigDir(env = process.env, { platform = process.platform, homedir = os.homedir() } = {}) {
   if (env.PARTAB_CONFIG_DIR) return path.resolve(env.PARTAB_CONFIG_DIR);
-  if (process.platform === 'win32' && env.APPDATA) return path.join(env.APPDATA, 'Partab');
-  return path.join(os.homedir(), '.config', 'partab');
+  if (platform === 'win32' && env.APPDATA) return path.join(env.APPDATA, 'Partab');
+  if (platform === 'darwin') return path.join(homedir, 'Library', 'Application Support', 'Partab');
+  return path.join(homedir, '.config', 'partab');
 }
 
 /**

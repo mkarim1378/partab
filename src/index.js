@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import sea from 'node:sea';
 import { format } from 'node:util';
-import { isAutostartSupported, setAutostart } from './autostart.js';
+import { isAutostartSupported, isMacAppBundle, setAutostart } from './autostart.js';
 import { loadConfig } from './config.js';
 import { PeerDiscovery } from './discovery.js';
 import { ensureWindowsFirewall } from './firewall.js';
@@ -47,7 +47,9 @@ function setupLogFile(configDir) {
 }
 
 function showStartupErrorDialog(err, configDir) {
-  if (process.platform !== 'win32' || !sea.isSea()) return;
+  const isStandalone = sea.isSea() || isMacAppBundle();
+  if (!isStandalone) return;
+
   let detail = err?.message || String(err);
   if (err?.code === 'EADDRINUSE') {
     detail = 'پورت مورد نیاز پرتاب (41235 یا 41234) هم‌اکنون توسط برنامه دیگری اشغال است.';
@@ -55,17 +57,34 @@ function showStartupErrorDialog(err, configDir) {
     detail = 'دسترسی برای باز کردن پورت شبکه وجود ندارد.';
   }
   const logPath = path.join(configDir, 'partab.log');
-  const script = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show(${JSON.stringify(
-    `امکان اجرای پرتاب وجود ندارد:\n\n${detail}\n\nفایل لاگ:\n${logPath}`
-  )}, 'Partab', 'OK', 'Error') | Out-Null`;
-  const encoded = Buffer.from(script, 'utf16le').toString('base64');
-  try {
-    spawnSync('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded], {
-      windowsHide: true,
-      timeout: 15000,
-    });
-  } catch {
-    // Best effort notification.
+  const fullMessage = `امکان اجرای پرتاب وجود ندارد:\n\n${detail}\n\nفایل لاگ:\n${logPath}`;
+
+  if (process.platform === 'win32') {
+    const script = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show(${JSON.stringify(
+      fullMessage
+    )}, 'Partab', 'OK', 'Error') | Out-Null`;
+    const encoded = Buffer.from(script, 'utf16le').toString('base64');
+    try {
+      spawnSync('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded], {
+        windowsHide: true,
+        timeout: 15000,
+      });
+    } catch {
+      // Best effort notification.
+    }
+    return;
+  }
+
+  if (process.platform === 'darwin') {
+    try {
+      spawnSync(
+        'osascript',
+        ['-e', 'on run argv\ndisplay alert "Partab" message (item 1 of argv) as critical\nend run', fullMessage],
+        { timeout: 15000 }
+      );
+    } catch {
+      // Best effort notification.
+    }
   }
 }
 

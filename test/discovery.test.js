@@ -28,6 +28,27 @@ test('getLocalLanInterfaces prioritizes physical Ethernet over virtual/VPN adapt
   assert.equal(ranked[0].broadcast, '172.20.20.255');
 });
 
+test('getLocalLanInterfaces prioritizes macOS en0 over awdl/utun/bridge virtual interfaces', () => {
+  const mockIfaces = {
+    awdl0: [
+      { family: 'IPv4', internal: false, address: '192.168.50.1', netmask: '255.255.255.0', mac: '00:11:22:33:44:01' },
+    ],
+    utun4: [
+      { family: 'IPv4', internal: false, address: '10.9.0.2', netmask: '255.255.255.0', mac: '00:11:22:33:44:02' },
+    ],
+    bridge0: [
+      { family: 'IPv4', internal: false, address: '192.168.64.1', netmask: '255.255.255.0', mac: '00:11:22:33:44:03' },
+    ],
+    en0: [
+      { family: 'IPv4', internal: false, address: '192.168.1.42', netmask: '255.255.255.0', mac: '00:11:22:33:44:04' },
+    ],
+  };
+
+  const ranked = getLocalLanInterfaces(mockIfaces);
+  assert.equal(ranked[0].name, 'en0');
+  assert.equal(ranked[0].address, '192.168.1.42');
+});
+
 test('PeerDiscovery discovers peers and removes them on bye', async () => {
   const port = 49234;
   const peerA = new PeerDiscovery({

@@ -34,3 +34,14 @@ test('SettingsStore ignores a corrupt file', async () => {
 test('getConfigDir honours PARTAB_CONFIG_DIR', () => {
   assert.equal(getConfigDir({ PARTAB_CONFIG_DIR: '/tmp/x' }), path.resolve('/tmp/x'));
 });
+
+test('getConfigDir resolves macOS Application Support path on darwin', () => {
+  assert.equal(
+    getConfigDir({}, { platform: 'darwin', homedir: '/Users/alice' }),
+    path.join('/Users/alice', 'Library', 'Application Support', 'Partab')
+  );
+  assert.equal(
+    getConfigDir({ PARTAB_CONFIG_DIR: '/tmp/custom' }, { platform: 'darwin', homedir: '/Users/alice' }),
+    path.resolve('/tmp/custom')
+  );
+});
