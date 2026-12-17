@@ -522,7 +522,7 @@ namespace PartabWindowHost
                 (Native.CreateWebViewEnvironmentWithOptionsInternalFn)Marshal.GetDelegateForFunctionPointer(
                     proc, typeof(Native.CreateWebViewEnvironmentWithOptionsInternalFn));
 
-            int hr = createEnv(true, 2, _userDataDir, IntPtr.Zero, this);
+            int hr = createEnv(true, 0, _userDataDir, IntPtr.Zero, this);
             if (hr != 0)
             {
                 FallbackToBrowserAndExit();
